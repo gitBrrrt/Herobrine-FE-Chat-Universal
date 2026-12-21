@@ -3,9 +3,41 @@ local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
 local TextService = game:GetService("TextService")
 local TeleportService = game:GetService("TeleportService")
+local StarterGui = game:GetService("StarterGui")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+
+-- Приветственное уведомление
+task.spawn(function()
+    local success, content = pcall(function()
+        local image, isReady = Players:GetUserThumbnailAsync(
+            2753712408,
+            Enum.ThumbnailType.HeadShot,
+            Enum.ThumbnailSize.Size420x420
+        )
+        return image
+    end)
+
+    if success then
+        for attempt = 1, 5 do
+            local sent = pcall(function()
+                StarterGui:SetCore("SendNotification", {
+                    Title = "Herobrine FE Chat Universal",
+                    Text = "Welcome",
+                    Icon = content,
+                    Duration = 5
+                })
+            end)
+
+            if sent then
+                break
+            end
+
+            task.wait(1)
+        end
+    end
+end)
 
 local RELAYS = {
     {name = "ntfy.sh", http = "https://ntfy.sh", ws = "wss://ntfy.sh", enabled = true},
@@ -42,7 +74,7 @@ local billboards = {}
 local presence = {}
 
 -- Режим чата
-local isGlobal = true -- true = All Servers, false = This Server
+local isGlobal = true
 local currentTopic = GLOBAL_TOPIC
 
 local function getLocalTopic()
@@ -70,7 +102,7 @@ screenGui.DisplayOrder = 997
 screenGui.Parent = playerGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 270, 0, 252) -- чуть выше из-за кнопки режима
+frame.Size = UDim2.new(0, 270, 0, 252)
 frame.Position = UDim2.new(0, 10, 0.5, -100)
 frame.BackgroundColor3 = PURPLE
 frame.BackgroundTransparency = 0.1
@@ -211,7 +243,6 @@ sendButton.TextSize = 10
 sendButton.Parent = frame
 addStroke(sendButton)
 
--- Переключатель режима
 local modeButton = Instance.new("TextButton")
 modeButton.Size = UDim2.new(1, -12, 0, 22)
 modeButton.Position = UDim2.new(0, 6, 0, 180)
@@ -976,7 +1007,6 @@ modeButton.Activated:Connect(function()
         addLine("[System] Switched to This Server", Color3.fromRGB(180, 220, 255))
     end
 
-    -- Перезапускаем соединения
     for name, ws in pairs(sockets) do
         pcall(function() ws:Close() end)
     end
