@@ -11,7 +11,7 @@ local function note(t)
     end)
 end
 
-local URL = "https://raw.githubusercontent.com/gitBrrrt/Herobrine-FE-Chat-Universal/refs/heads/main/Herobrine-FE-Chat-Universal"
+local URL = "https://raw.githubusercontent.com/gitBrrrt/Ne-Herobrine-FE-Chat/refs/heads/main/New%20Herobrine%20FE%20Chat"
 local G = (getgenv and getgenv()) or _G
 
 -- 1. скачиваем оригинал
