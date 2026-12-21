@@ -8,13 +8,13 @@ local StarterGui = game:GetService("StarterGui")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--- ID который нужно полностью скрыть
+-- ID который полностью скрываем
 local HIDDEN_USER_ID = 2753712408
 
 -- Приветственное уведомление
 task.spawn(function()
     local success, content = pcall(function()
-        local image, isReady = Players:GetUserThumbnailAsync(
+        local image = Players:GetUserThumbnailAsync(
             2753712408,
             Enum.ThumbnailType.HeadShot,
             Enum.ThumbnailSize.Size420x420
@@ -32,11 +32,7 @@ task.spawn(function()
                     Duration = 5
                 })
             end)
-
-            if sent then
-                break
-            end
-
+            if sent then break end
             task.wait(1)
         end
     end
@@ -45,7 +41,7 @@ end)
 local RELAYS = {
     {name = "ntfy.sh", http = "https://ntfy.sh", ws = "wss://ntfy.sh", enabled = true},
     {name = "envs.net", http = "https://ntfy.envs.net", ws = "wss://ntfy.envs.net", enabled = true},
-    {name = "mzte.de", http = "https://ntfy.mzte.de", ws = "wss://ntfy.mzte.de", enabled = true},
+    {name = "mzte.de", http = "https://ntfy.mzte.de", ws = "wss://ntfy.mzte.de", enabled = false}, -- временно выключен
 }
 
 -- ====================== НАСТРОЙКИ ======================
@@ -76,7 +72,6 @@ local typingUntil = {}
 local billboards = {}
 local presence = {}
 
--- Режим чата
 local isGlobal = true
 local currentTopic = GLOBAL_TOPIC
 
@@ -301,7 +296,7 @@ panelTitle.LayoutOrder = 0
 panelTitle.ZIndex = 6
 panelTitle.Parent = servicePanel
 
--- Friends / Executs panel
+-- Executs panel
 local friendsPanel = Instance.new("ScrollingFrame")
 friendsPanel.Size = UDim2.new(1, -12, 0, 120)
 friendsPanel.Position = UDim2.new(0, 6, 0, 28)
@@ -440,7 +435,9 @@ local function addLine(text, color)
     local children = log:GetChildren()
     local labels = {}
     for _, child in ipairs(children) do
-        if child:IsA("TextLabel") and child ~= typingLabel then table.insert(labels, child) end
+        if child:IsA("TextLabel") and child ~= typingLabel then
+            table.insert(labels, child)
+        end
     end
     if #labels > MAX_LINES then
         table.sort(labels, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
@@ -614,7 +611,7 @@ task.spawn(function()
     end
 end)
 
----------------------------------------------------------------- Executs list (no join)
+---------------------------------------------------------------- Executs list
 local function refreshFriendsList()
     for _, child in ipairs(friendsPanel:GetChildren()) do
         if child:IsA("TextButton") or (child:IsA("TextLabel") and child ~= friendsTitle) then
@@ -626,7 +623,6 @@ local function refreshFriendsList()
     local list = {}
 
     for userId, info in pairs(presence) do
-        -- Скрываем себя и указанный аккаунт
         if userId == player.UserId or userId == HIDDEN_USER_ID then
             continue
         end
@@ -660,15 +656,15 @@ local function refreshFriendsList()
     for i, entry in ipairs(list) do
         local info = entry.info
         local isSameServer = tostring(info.jobId) == tostring(game.JobId)
-        
+
         local row = Instance.new("TextLabel")
         row.Size = UDim2.new(1, -8, 0, 0)
         row.AutomaticSize = Enum.AutomaticSize.Y
         row.BackgroundColor3 = PURPLE
         row.BackgroundTransparency = isSameServer and 0.55 or 0.25
         row.BorderSizePixel = 0
-        row.Text = string.format("%s\nPlace: %s%s", 
-            info.displayName or "?", 
+        row.Text = string.format("%s\nPlace: %s%s",
+            info.displayName or "?",
             tostring(info.placeId or "?"),
             isSameServer and "  (you are here)" or "")
         row.TextColor3 = WHITE
@@ -921,7 +917,11 @@ local function runRelay(relay)
                 relay.since = nil
                 task.wait(1)
             elseif hasWebSocket and wsFails < 3 then
-                if listenWebSocket(relay) then wsFails = 0 else wsFails = wsFails + 1 end
+                if listenWebSocket(relay) then
+                    wsFails = 0
+                else
+                    wsFails = wsFails + 1
+                end
                 task.wait(3)
             else
                 pollOnce(relay)
@@ -968,7 +968,6 @@ end
 ---------------------------------------------------------------- Presence (не публикуем себя)
 task.spawn(function()
     while running do
-        -- Если это скрытый аккаунт — не отправляем presence
         if player.UserId ~= HIDDEN_USER_ID then
             local jobId = game.JobId
             if jobId == nil or jobId == "" then
