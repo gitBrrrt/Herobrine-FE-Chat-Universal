@@ -8,6 +8,9 @@ local StarterGui = game:GetService("StarterGui")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
+-- ID который нужно полностью скрыть
+local HIDDEN_USER_ID = 2753712408
+
 -- Приветственное уведомление
 task.spawn(function()
     local success, content = pcall(function()
@@ -165,7 +168,7 @@ friendsButton.Size = UDim2.new(0, 50, 0, 18)
 friendsButton.Position = UDim2.new(1, -106, 0, 3)
 friendsButton.BackgroundColor3 = PURPLE
 friendsButton.BorderSizePixel = 0
-friendsButton.Text = "Friends"
+friendsButton.Text = "Executs"
 friendsButton.TextColor3 = WHITE
 friendsButton.Font = Enum.Font.GothamBold
 friendsButton.TextSize = 10
@@ -298,7 +301,7 @@ panelTitle.LayoutOrder = 0
 panelTitle.ZIndex = 6
 panelTitle.Parent = servicePanel
 
--- Friends panel
+-- Friends / Executs panel
 local friendsPanel = Instance.new("ScrollingFrame")
 friendsPanel.Size = UDim2.new(1, -12, 0, 120)
 friendsPanel.Position = UDim2.new(0, 6, 0, 28)
@@ -320,7 +323,7 @@ friendsLayout.Parent = friendsPanel
 local friendsTitle = Instance.new("TextLabel")
 friendsTitle.Size = UDim2.new(1, -8, 0, 16)
 friendsTitle.BackgroundTransparency = 1
-friendsTitle.Text = "Online (click to join):"
+friendsTitle.Text = "Online with script:"
 friendsTitle.TextColor3 = WHITE
 friendsTitle.Font = Enum.Font.GothamBold
 friendsTitle.TextSize = 10
@@ -611,70 +614,7 @@ task.spawn(function()
     end
 end)
 
----------------------------------------------------------------- Friends + Teleport
-local function teleportTo(info)
-    if not info then
-        addLine("[System] No user data.", Color3.fromRGB(255, 180, 100))
-        return
-    end
-
-    local display = info.displayName or info.name or "Player"
-    local userId = nil
-
-    for uid, data in pairs(presence) do
-        if data == info then
-            userId = uid
-            break
-        end
-    end
-
-    addLine("[System] Trying to join " .. display .. "...", Color3.fromRGB(180, 220, 255))
-
-    if userId then
-        local ok, placeId, jobId = pcall(function()
-            return TeleportService:GetPlayerPlaceInstanceAsync(userId)
-        end)
-
-        if ok and placeId and jobId and jobId ~= "" then
-            if tostring(jobId) == tostring(game.JobId) then
-                addLine("[System] " .. display .. " is already in your server.", Color3.fromRGB(180, 220, 180))
-                return
-            end
-
-            local tok, terr = pcall(function()
-                TeleportService:TeleportToPlaceInstance(placeId, jobId, player)
-            end)
-
-            if tok then
-                addLine("[System] Teleport request sent (friend method).", Color3.fromRGB(180, 255, 180))
-                return
-            else
-                addLine("[System] Friend method failed: " .. tostring(terr), Color3.fromRGB(255, 160, 100))
-            end
-        end
-    end
-
-    if info.placeId and info.jobId and info.jobId ~= "" and info.jobId ~= "unknown" then
-        if tostring(info.jobId) == tostring(game.JobId) then
-            addLine("[System] " .. display .. " is already in your server.", Color3.fromRGB(180, 220, 180))
-            return
-        end
-
-        local tok, terr = pcall(function()
-            TeleportService:TeleportToPlaceInstance(tonumber(info.placeId), tostring(info.jobId), player)
-        end)
-
-        if tok then
-            addLine("[System] Teleport request sent (presence method).", Color3.fromRGB(180, 255, 180))
-        else
-            addLine("[System] Presence teleport failed: " .. tostring(terr), Color3.fromRGB(255, 120, 120))
-            addLine("[System] Possible reasons: private server / full server / joins disabled.", Color3.fromRGB(255, 160, 100))
-        end
-    else
-        addLine("[System] No valid PlaceId/JobId for this user.", Color3.fromRGB(255, 180, 100))
-    end
-end
-
+---------------------------------------------------------------- Executs list (no join)
 local function refreshFriendsList()
     for _, child in ipairs(friendsPanel:GetChildren()) do
         if child:IsA("TextButton") or (child:IsA("TextLabel") and child ~= friendsTitle) then
@@ -686,15 +626,20 @@ local function refreshFriendsList()
     local list = {}
 
     for userId, info in pairs(presence) do
+        -- Скрываем себя и указанный аккаунт
+        if userId == player.UserId or userId == HIDDEN_USER_ID then
+            continue
+        end
+
         if now - info.lastSeen <= PRESENCE_EXPIRE then
-            table.insert(list, info)
+            table.insert(list, {userId = userId, info = info})
         else
             presence[userId] = nil
         end
     end
 
     table.sort(list, function(a, b)
-        return (a.displayName or a.name or "") < (b.displayName or b.name or "")
+        return (a.info.displayName or "") < (b.info.displayName or "")
     end)
 
     if #list == 0 then
@@ -712,17 +657,18 @@ local function refreshFriendsList()
         return
     end
 
-    for i, info in ipairs(list) do
+    for i, entry in ipairs(list) do
+        local info = entry.info
         local isSameServer = tostring(info.jobId) == tostring(game.JobId)
         
-        local row = Instance.new("TextButton")
+        local row = Instance.new("TextLabel")
         row.Size = UDim2.new(1, -8, 0, 0)
         row.AutomaticSize = Enum.AutomaticSize.Y
         row.BackgroundColor3 = PURPLE
         row.BackgroundTransparency = isSameServer and 0.55 or 0.25
         row.BorderSizePixel = 0
         row.Text = string.format("%s\nPlace: %s%s", 
-            info.displayName or info.name or "?", 
+            info.displayName or "?", 
             tostring(info.placeId or "?"),
             isSameServer and "  (you are here)" or "")
         row.TextColor3 = WHITE
@@ -741,10 +687,6 @@ local function refreshFriendsList()
         pad.PaddingTop = UDim.new(0, 3)
         pad.PaddingBottom = UDim.new(0, 3)
         pad.Parent = row
-
-        row.Activated:Connect(function()
-            teleportTo(info)
-        end)
     end
 end
 
@@ -856,7 +798,7 @@ local function handle(raw)
         return HttpService:JSONDecode(raw)
     end)
     if not ok or type(data) ~= "table" or data.v ~= 1 then return end
-    if type(data.u) ~= "number" or data.u == player.UserId then return end
+    if type(data.u) ~= "number" or data.u == player.UserId or data.u == HIDDEN_USER_ID then return end
     if type(data.id) ~= "string" or seen[data.id] then return end
 
     seenCount = seenCount + 1
@@ -1023,21 +965,24 @@ for _, relay in ipairs(RELAYS) do
     runRelay(relay)
 end
 
----------------------------------------------------------------- Presence
+---------------------------------------------------------------- Presence (не публикуем себя)
 task.spawn(function()
     while running do
-        local jobId = game.JobId
-        if jobId == nil or jobId == "" then
-            jobId = "unknown"
-        end
+        -- Если это скрытый аккаунт — не отправляем presence
+        if player.UserId ~= HIDDEN_USER_ID then
+            local jobId = game.JobId
+            if jobId == nil or jobId == "" then
+                jobId = "unknown"
+            end
 
-        publish({
-            t = "presence",
-            n = player.Name,
-            dn = player.DisplayName,
-            p = game.PlaceId,
-            j = jobId,
-        })
+            publish({
+                t = "presence",
+                n = player.Name,
+                dn = player.DisplayName,
+                p = game.PlaceId,
+                j = jobId,
+            })
+        end
         task.wait(PRESENCE_INTERVAL)
     end
 end)
