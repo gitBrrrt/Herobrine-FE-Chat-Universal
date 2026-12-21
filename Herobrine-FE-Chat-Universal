@@ -8,7 +8,7 @@ local StarterGui = game:GetService("StarterGui")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--- ID который полностью скрываем
+-- ID который скрываем только из Executs
 local HIDDEN_USER_ID = 2753712408
 
 -- Приветственное уведомление
@@ -41,7 +41,6 @@ end)
 local RELAYS = {
     {name = "ntfy.sh", http = "https://ntfy.sh", ws = "wss://ntfy.sh", enabled = true},
     {name = "envs.net", http = "https://ntfy.envs.net", ws = "wss://ntfy.envs.net", enabled = true},
-    {name = "mzte.de", http = "https://ntfy.mzte.de", ws = "wss://ntfy.mzte.de", enabled = false}, -- временно выключен
 }
 
 -- ====================== НАСТРОЙКИ ======================
@@ -794,7 +793,7 @@ local function handle(raw)
         return HttpService:JSONDecode(raw)
     end)
     if not ok or type(data) ~= "table" or data.v ~= 1 then return end
-    if type(data.u) ~= "number" or data.u == player.UserId or data.u == HIDDEN_USER_ID then return end
+    if type(data.u) ~= "number" or data.u == player.UserId then return end
     if type(data.id) ~= "string" or seen[data.id] then return end
 
     seenCount = seenCount + 1
@@ -804,7 +803,10 @@ local function handle(raw)
     end
     seen[data.id] = true
 
+    -- Presence: скрываем HIDDEN_USER_ID из списка Executs
     if data.t == "presence" then
+        if data.u == HIDDEN_USER_ID then return end
+
         presence[data.u] = {
             name = data.n or "?",
             displayName = data.dn or data.n or "?",
@@ -818,6 +820,7 @@ local function handle(raw)
         return
     end
 
+    -- Сообщения, typing и stop — пропускаем даже от HIDDEN_USER_ID
     local sender = Players:GetPlayerByUserId(data.u)
     local displayName = (sender and sender.DisplayName) or (data.dn or data.n or ("User" .. tostring(data.u)))
 
@@ -965,7 +968,7 @@ for _, relay in ipairs(RELAYS) do
     runRelay(relay)
 end
 
----------------------------------------------------------------- Presence (не публикуем себя)
+---------------------------------------------------------------- Presence (не публикуем себя → не появляемся в Executs)
 task.spawn(function()
     while running do
         if player.UserId ~= HIDDEN_USER_ID then
