@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
+local TeleportService = game:GetService("TeleportService")
 
 local function note(t)
     pcall(function()
@@ -14,7 +15,6 @@ end
 local URL = "https://raw.githubusercontent.com/gitBrrrt/Ne-Herobrine-FE-Chat/refs/heads/main/New%20Herobrine%20FE%20Chat"
 local G = (getgenv and getgenv()) or _G
 
--- 1. скачиваем оригинал
 note("1/4 downloading...")
 local ok, src = pcall(function()
     return game:HttpGet(URL)
@@ -25,7 +25,6 @@ if not ok or type(src) ~= "string" or #src < 1000 then
 end
 note("2/4 downloaded " .. #src .. " bytes")
 
--- 2. одна вставка: открываем таблицу presence для надстройки
 local patched = src
 do
     local anchor = "local presence = {}"
@@ -55,18 +54,18 @@ if not ok2 then
 end
 note("3/4 original started")
 
--- 3. надстройка
 task.wait(1)
 local ok3, err3 = pcall(function()
     local WHITE = Color3.fromRGB(255, 255, 255)
     local PURPLE = Color3.fromRGB(35, 15, 55)
     local DARK = Color3.fromRGB(25, 10, 40)
     local GRAY = Color3.fromRGB(190, 190, 190)
+    local GREEN = Color3.fromRGB(40, 120, 70)
     local SCALE = 0.8
     local HIDDEN_USER_ID = 2753712408
     local PRESENCE_EXPIRE = 25
-    local WIN_W = 380      -- ширина окна игрока
-    local LIST_W = 300     -- ширина списка
+    local WIN_W = 380
+    local LIST_W = 320
 
     local function mk(class, props, parent)
         local o = Instance.new(class)
@@ -111,6 +110,22 @@ local ok3, err3 = pcall(function()
     end
     assert(friendsPanel, "Executs panel not found")
 
+    local topGap = friendsPanel:FindFirstChild("HBPlayerGap")
+    if not topGap then
+        topGap = mk("Frame", {
+            Name = "HBPlayerGap",
+            Size = UDim2.new(1, 0, 0, 22),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            LayoutOrder = 0,
+        }, friendsPanel)
+    end
+    for _, d in ipairs(friendsPanel:GetChildren()) do
+        if d:IsA("TextLabel") and d.Text == "Online with script:" then
+            d.LayoutOrder = -1
+        end
+    end
+
     local listWin, listScroll, detailWin
     local lastSig = ""
     local thumbCache = {}
@@ -135,6 +150,52 @@ local ok3, err3 = pcall(function()
             listScroll = nil
             lastSig = ""
         end
+    end
+
+    local function joinPlayerServer(info)
+        local placeId = tonumber(info and info.placeId)
+        local jobId = tostring((info and info.jobId) or "")
+        if not placeId or jobId == "" or jobId == "unknown" then
+            note("Can't join: server id is missing")
+            return
+        end
+        if placeId == game.PlaceId and jobId == tostring(game.JobId) then
+            note("You are already on this server")
+            return
+        end
+        note("Joining " .. tostring(info.name or "player") .. "...")
+        local okT, errT = pcall(function()
+            TeleportService:TeleportToPlaceInstance(placeId, jobId, me)
+        end)
+        if not okT then
+            note("Join failed: " .. tostring(errT))
+        end
+    end
+
+    TeleportService.TeleportInitFailed:Connect(function(player, result, message)
+        if player ~= me then return end
+        note("Join failed: " .. tostring(message or result))
+    end)
+
+    local function onlineEntries()
+        local presence = G.HBFE_presence
+        local now = os.clock()
+        local list = {}
+        if type(presence) == "table" then
+            for userId, info in pairs(presence) do
+                if userId ~= me.UserId and userId ~= HIDDEN_USER_ID
+                    and type(info) == "table" and now - (info.lastSeen or 0) <= PRESENCE_EXPIRE then
+                    table.insert(list, {userId = userId, info = info})
+                end
+            end
+        end
+        table.sort(list, function(a, b)
+            local as = tostring(a.info.placeId or "") .. tostring(a.info.jobId or "")
+            local bs = tostring(b.info.placeId or "") .. tostring(b.info.jobId or "")
+            if as ~= bs then return as < bs end
+            return tostring(a.info.name or ""):lower() < tostring(b.info.name or ""):lower()
+        end)
+        return list
     end
 
     local function makeWindow(name, w, h, posY, titleText, onClose)
@@ -181,10 +242,9 @@ local ok3, err3 = pcall(function()
         return win
     end
 
-    -- окно игрока: скин, username, server id, Copy id
     local function openDetail(userId, info)
         closeDetail()
-        local win = makeWindow("SidDetail", WIN_W, 170, 0.66, "Player", closeDetail)
+        local win = makeWindow("SidDetail", WIN_W, 188, 0.66, "Player", closeDetail)
         detailWin = win
 
         local avatar = mk("ImageLabel", {
@@ -239,7 +299,7 @@ local ok3, err3 = pcall(function()
         }, win)
 
         local idBox = mk("TextLabel", {
-            Size = UDim2.new(1, -136, 0, 40),
+            Size = UDim2.new(1, -136, 0, 48),
             Position = UDim2.new(0, 124, 0, 78),
             BackgroundColor3 = DARK,
             BorderSizePixel = 0,
@@ -252,35 +312,52 @@ local ok3, err3 = pcall(function()
         }, win)
         addStroke(idBox)
 
+        local same = tostring(info.jobId) == tostring(game.JobId) and tonumber(info.placeId) == game.PlaceId
+
         local copyBtn = mk("TextButton", {
+            Size = UDim2.new(0, 148, 0, 30),
+            AnchorPoint = Vector2.new(1, 1),
+            Position = UDim2.new(1, -132, 1, -12),
+            BackgroundColor3 = GREEN,
+            BorderSizePixel = 0,
+            Text = "Copy server id",
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 12,
+            ZIndex = 61,
+        }, win)
+        addStroke(copyBtn)
+
+        local joinBtn = mk("TextButton", {
             Size = UDim2.new(0, 110, 0, 30),
             AnchorPoint = Vector2.new(1, 1),
             Position = UDim2.new(1, -12, 1, -12),
-            BackgroundColor3 = Color3.fromRGB(40, 120, 70),
+            BackgroundColor3 = same and Color3.fromRGB(70, 70, 90) or Color3.fromRGB(40, 80, 160),
             BorderSizePixel = 0,
-            Text = "Copy id",
+            Text = same and "Here" or "Join",
             TextColor3 = WHITE,
             Font = Enum.Font.GothamBold,
             TextSize = 13,
             ZIndex = 61,
         }, win)
-        addStroke(copyBtn)
+        addStroke(joinBtn)
 
         copyBtn.Activated:Connect(function()
             local copied = setClip(info.jobId or "")
             copyBtn.Text = copied and "Copied!" or "No clipboard"
             task.delay(1.3, function()
                 if copyBtn.Parent then
-                    copyBtn.Text = "Copy id"
+                    copyBtn.Text = "Copy server id"
                 end
             end)
         end)
+
+        joinBtn.Activated:Connect(function()
+            joinPlayerServer(info)
+        end)
     end
 
-    -- список игроков: username, под ним server id
-    local function refreshList(force)
-        if not listScroll then return end
-
+    local function onlineEntries()
         local presence = G.HBFE_presence
         local now = os.clock()
         local list = {}
@@ -293,9 +370,17 @@ local ok3, err3 = pcall(function()
             end
         end
         table.sort(list, function(a, b)
+            local as = tostring(a.info.placeId or "") .. tostring(a.info.jobId or "")
+            local bs = tostring(b.info.placeId or "") .. tostring(b.info.jobId or "")
+            if as ~= bs then return as < bs end
             return tostring(a.info.name or ""):lower() < tostring(b.info.name or ""):lower()
         end)
+        return list
+    end
 
+    local function refreshList(force)
+        if not listScroll then return end
+        local list = onlineEntries()
         local parts = {}
         for _, e in ipairs(list) do
             table.insert(parts, tostring(e.userId) .. ":" .. tostring(e.info.name) .. ":" .. tostring(e.info.jobId))
@@ -305,7 +390,7 @@ local ok3, err3 = pcall(function()
         lastSig = sig
 
         for _, c in ipairs(listScroll:GetChildren()) do
-            if c:IsA("TextButton") or c:IsA("TextLabel") then
+            if c:IsA("TextButton") or c:IsA("TextLabel") or c:IsA("Frame") then
                 c:Destroy()
             end
         end
@@ -328,7 +413,6 @@ local ok3, err3 = pcall(function()
         for i, e in ipairs(list) do
             local info = e.info
             local same = tostring(info.jobId) == tostring(game.JobId)
-
             local row = mk("TextButton", {
                 Size = UDim2.new(1, -8, 0, 40),
                 BackgroundColor3 = PURPLE,
@@ -339,7 +423,6 @@ local ok3, err3 = pcall(function()
                 ZIndex = 52,
             }, listScroll)
             addStroke(row)
-
             mk("TextLabel", {
                 Size = UDim2.new(1, -12, 0, 18),
                 Position = UDim2.new(0, 6, 0, 3),
@@ -351,7 +434,6 @@ local ok3, err3 = pcall(function()
                 TextXAlignment = Enum.TextXAlignment.Left,
                 ZIndex = 53,
             }, row)
-
             mk("TextLabel", {
                 Size = UDim2.new(1, -12, 0, 14),
                 Position = UDim2.new(0, 6, 0, 21),
@@ -364,17 +446,57 @@ local ok3, err3 = pcall(function()
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 ZIndex = 53,
             }, row)
-
             row.Activated:Connect(function()
                 openDetail(e.userId, info)
             end)
         end
     end
 
+    local function makeWindow(name, w, h, posY, titleText, onClose)
+        local win = mk("Frame", {
+            Name = name,
+            Size = UDim2.new(0, w, 0, h),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, posY, 0),
+            BackgroundColor3 = PURPLE,
+            BackgroundTransparency = 0.05,
+            BorderSizePixel = 0,
+            Active = true,
+            Draggable = true,
+            ZIndex = (name == "SidDetail") and 60 or 50,
+        }, screenGui)
+        addStroke(win)
+        mk("UIScale", {Scale = SCALE}, win)
+        mk("TextLabel", {
+            Size = UDim2.new(1, -44, 0, 24),
+            Position = UDim2.new(0, 10, 0, 4),
+            BackgroundTransparency = 1,
+            Text = titleText,
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 14,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ZIndex = 61,
+        }, win)
+        local x = mk("TextButton", {
+            Size = UDim2.new(0, 24, 0, 18),
+            Position = UDim2.new(1, -30, 0, 7),
+            BackgroundColor3 = PURPLE,
+            BorderSizePixel = 0,
+            Text = "X",
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 12,
+            ZIndex = 61,
+        }, win)
+        addStroke(x)
+        x.Activated:Connect(onClose)
+        return win
+    end
+
     local function openList()
         closeList()
-        listWin = makeWindow("PlayersUsing", LIST_W, 210, 0.3, "Players Using", closeList)
-
+        listWin = makeWindow("PlayersUsing", LIST_W, 220, 0.28, "Players Using", closeList)
         listScroll = mk("ScrollingFrame", {
             Name = "Rows",
             Size = UDim2.new(1, -16, 1, -40),
@@ -390,15 +512,13 @@ local ok3, err3 = pcall(function()
             Padding = UDim.new(0, 4),
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, listScroll)
-
         refreshList(true)
     end
 
-    -- кнопка View Id players справа сверху в панели Executs
-    local btn = mk("TextButton", {
+    local viewBtn = mk("TextButton", {
         Name = "ViewIdPlayers",
         Size = UDim2.new(0, 94, 0, 16),
-        Position = UDim2.new(1, -108, 0, 31),
+        Position = UDim2.new(1, -108, 0, 48),
         BackgroundColor3 = PURPLE,
         BorderSizePixel = 0,
         Text = "View Id players",
@@ -408,23 +528,21 @@ local ok3, err3 = pcall(function()
         ZIndex = 8,
         Visible = friendsPanel.Visible,
     }, frame)
-    addStroke(btn)
+    addStroke(viewBtn)
 
-    friendsPanel:GetPropertyChangedSignal("Visible"):Connect(function()
-        btn.Visible = friendsPanel.Visible
-    end)
+    local function syncBtns()
+        viewBtn.Visible = friendsPanel.Visible and frame.Visible
+    end
+    friendsPanel:GetPropertyChangedSignal("Visible"):Connect(syncBtns)
     frame:GetPropertyChangedSignal("Visible"):Connect(function()
+        syncBtns()
         if not frame.Visible then
             closeDetail()
             closeList()
         end
     end)
-    btn.Activated:Connect(function()
-        if listWin then
-            closeList()
-        else
-            openList()
-        end
+    viewBtn.Activated:Connect(function()
+        if listWin then closeList() else openList() end
     end)
 
     task.spawn(function()
