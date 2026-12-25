@@ -1,3 +1,6 @@
+-- ============================================================
+-- Herobrine FE Chat Universal (loader + addons)
+-- ============================================================
 local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
 local TeleportService = game:GetService("TeleportService")
@@ -86,13 +89,31 @@ patched = patchOnce(patched, "frame.Size = UDim2.new(0, 280, 0, inputY + 111)", 
     return "-- FIX: размер GUI не меняется при открытии меню"
 end, "menu size lock")
 
--- FIX: нормальная прокрутка в Service / Executs / Settings
+-- FIX: прокрутка в Service / Executs / Settings
 patched = patchOnce(patched, "p.ScrollBarThickness = 3", function(a)
     return [[p.ScrollBarThickness = 6
     p.ScrollingEnabled = true
+    p.ScrollingDirection = Enum.ScrollingDirection.Y
     p.ElasticBehavior = Enum.ElasticBehavior.Never
     p.AutomaticCanvasSize = Enum.AutomaticSize.Y]]
 end, "panel scroll")
+
+-- FIX: тост меньше
+patched = patchOnce(patched, "toast.Size = UDim2.new(0, 260, 0, 42)", function(a)
+    return "toast.Size = UDim2.new(0, 200, 0, 32)"
+end, "toast size")
+
+-- FIX: тост ближе к правому верхнему углу
+patched = patchOnce(patched, "toast.Position = UDim2.new(1, -280, 0, 18)", function(a)
+    return "toast.Position = UDim2.new(1, -212, 0, 14)"
+end, "toast position")
+
+-- FIX: обводка на окно, а не на текст
+patched = patchOnce(patched, "toastStroke.Parent = toast", function(a)
+    return [[toastStroke.Parent = toast
+    toastStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    toastStroke.Thickness = 1.6]]
+end, "toast stroke on frame")
 
 -- ================================================================
 -- MODERATION ADDON (ban / mute / history)
@@ -1260,7 +1281,6 @@ local ok3, err3 = pcall(function()
     assert(friendsPanel, "Executs panel not found")
     assert(settingsPanel, "Settings panel not found")
 
-    -- гарантируем прокрутку
     local function ensureScrollable(scroll)
         scroll.ScrollingEnabled = true
         scroll.ScrollingDirection = Enum.ScrollingDirection.Y
@@ -1810,7 +1830,7 @@ local ok3, err3 = pcall(function()
         end
     end
 
-    -- FIX: кнопка поднята наверх (было 48, стало 8)
+    -- FIX: кнопка поднята наверх
     local viewBtn = mk("TextButton", {
         Name = "ViewIdPlayers",
         Size = UDim2.new(0, 94, 0, 16),
