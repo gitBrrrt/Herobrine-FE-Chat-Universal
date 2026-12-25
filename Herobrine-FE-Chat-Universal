@@ -38,6 +38,1104 @@ do
     end
 end
 
+local function patchOnce(text, anchor, build, label)
+    local s, e = string.find(text, anchor, 1, true)
+    if s and not string.find(text, anchor, e + 1, true) then
+        return text:sub(1, s - 1) .. build(anchor) .. text:sub(e + 1)
+    end
+    note("patch anchor not found: " .. label)
+    return text
+end
+
+-- moderation hooks (ban / mute): export publish, filter incoming packets, guard sending
+patched = patchOnce(patched, "local seenCount = 0", function(a)
+    return "pcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_publish = publish end)\n" .. a
+end, "publish export")
+
+patched = patchOnce(patched, "local sender = Players:GetPlayerByUserId(data.u)", function(a)
+    return [==[do
+        local g = (getgenv and getgenv()) or _G
+        if data.t == "banupdate" then
+            if g.HBFE_mod_refresh then pcall(g.HBFE_mod_refresh) end
+            return
+        end
+        if g.HBFE_mod_drop then
+            local okDrop, dropIt = pcall(g.HBFE_mod_drop, data.u, data.n)
+            if okDrop and dropIt then return end
+        end
+    end
+    ]==] .. a
+end, "message filter")
+
+patched = patchOnce(patched, "local function sendMessage()", function(a)
+    return a .. [==[
+
+    do
+        local g = (getgenv and getgenv()) or _G
+        if g.HBFE_mod_cansend then
+            local okSend, allowed = pcall(g.HBFE_mod_cansend)
+            if okSend and not allowed then return end
+        end
+    end
+]==]
+end, "send guard")
+
+local function moderationAddon()
+    local Players = game:GetService("Players")
+    local HttpService = game:GetService("HttpService")
+
+    local WHITE = Color3.fromRGB(255, 255, 255)
+    local PURPLE = Color3.fromRGB(35, 15, 55)
+    local DARK = Color3.fromRGB(25, 10, 40)
+    local GRAY = Color3.fromRGB(190, 190, 190)
+    local RED = Color3.fromRGB(170, 40, 60)
+    local ORANGE = Color3.fromRGB(190, 120, 30)
+    local GREEN = Color3.fromRGB(40, 120, 70)
+    local SCALE = 0.8
+
+    -- ===================== SETTINGS =====================
+    local OWNER_ID = 2753712408                       -- only this account sees the BAN button
+    local REPO = "gitBrrrt/Herobrine-FE-Chat-Universal"
+    local BRANCH = "main"
+    local FILE = "bans.json"                           -- the ban list lives in this file of the repo
+    local TOKEN_FILE = "HBFE_admin_token.txt"          -- GitHub token is stored ONLY on your device
+    local POLL_EVERY = 90                              -- seconds between ban list refreshes
+    local MAX_REASON = 120
+    -- ====================================================
+
+    local RAW_URL = "https://raw.githubusercontent.com/" .. REPO .. "/refs/heads/" .. BRANCH .. "/" .. FILE
+    local API_URL = "https://api.github.com/repos/" .. REPO .. "/contents/" .. FILE
+
+    local httpRequest = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
+
+    local me = Players.LocalPlayer
+    local playerGui = me:WaitForChild("PlayerGui")
+    local screenGui = playerGui:FindFirstChild("HerobrineFEChat")
+    assert(screenGui, "HerobrineFEChat GUI not found")
+
+    local frame
+    for _, c in ipairs(screenGui:GetChildren()) do
+        if c:IsA("Frame") then
+            frame = c
+            break
+        end
+    end
+    assert(frame, "main frame not found")
+
+    local inputBox, sendButton, closeButton, hideButton
+    for _, c in ipairs(frame:GetChildren()) do
+        if c:IsA("TextBox") and not inputBox then
+            inputBox = c
+        elseif c:IsA("TextButton") and c.Text == "SEND" then
+            sendButton = c
+        elseif c:IsA("TextButton") and c.Text == "X" then
+            closeButton = c
+        elseif c:IsA("TextButton") and c.Text == "-" then
+            hideButton = c
+        end
+    end
+    assert(inputBox and sendButton, "chat input not found")
+
+    local function mk(class, props, parent)
+        local o = Instance.new(class)
+        for k, v in pairs(props) do
+            o[k] = v
+        end
+        o.Parent = parent
+        return o
+    end
+
+    local function addStroke(obj, color)
+        local s = Instance.new("UIStroke")
+        s.Color = color or WHITE
+        s.Thickness = 1.5
+        s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        s.Parent = obj
+        return s
+    end
+
+    ---------------------------------------------------------------- helpers
+    local function truncate(text, maxLen)
+        local ok, len = pcall(utf8.len, text)
+        if ok and len then
+            if len > maxLen then
+                local cut = utf8.offset(text, maxLen + 1)
+                if cut then return text:sub(1, cut - 1) end
+            end
+            return text
+        end
+        return text:sub(1, maxLen)
+    end
+
+    local function clean(text, maxLen)
+        text = tostring(text or "")
+        text = text:gsub("%c", " ")
+        text = text:match("^%s*(.-)%s*$")
+        return truncate(text, maxLen)
+    end
+
+    local function fmtDate(t)
+        t = tonumber(t)
+        if not t then return "?" end
+        local ok, s = pcall(os.date, "!%Y-%m-%d %H:%M", t)
+        return (ok and s or tostring(t)) .. " UTC"
+    end
+
+    local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    local function b64enc(data)
+        local bits = data:gsub(".", function(x)
+            local r, b = "", x:byte()
+            for i = 8, 1, -1 do
+                r = r .. ((b % 2 ^ i - b % 2 ^ (i - 1) > 0) and "1" or "0")
+            end
+            return r
+        end) .. "0000"
+        local out = bits:gsub("%d%d%d?%d?%d?%d?", function(x)
+            if #x < 6 then return "" end
+            local c = 0
+            for i = 1, 6 do
+                if x:sub(i, i) == "1" then c = c + 2 ^ (6 - i) end
+            end
+            return b64chars:sub(c + 1, c + 1)
+        end)
+        return out .. ({"", "==", "="})[#data % 3 + 1]
+    end
+
+    local function b64dec(data)
+        data = data:gsub("[^%w%+/=]", "")
+        local bits = data:gsub(".", function(x)
+            if x == "=" then return "" end
+            local r, f = "", (b64chars:find(x, 1, true) - 1)
+            for i = 6, 1, -1 do
+                r = r .. ((f % 2 ^ i - f % 2 ^ (i - 1) > 0) and "1" or "0")
+            end
+            return r
+        end)
+        local out = bits:gsub("%d%d%d?%d?%d?%d?%d?%d?", function(x)
+            if #x ~= 8 then return "" end
+            local c = 0
+            for i = 1, 8 do
+                if x:sub(i, i) == "1" then c = c + 2 ^ (8 - i) end
+            end
+            return string.char(c)
+        end)
+        return out
+    end
+
+    ---------------------------------------------------------------- ban data
+    local G = (getgenv and getgenv()) or _G
+    local bans = {}
+    local historyRebuild = nil
+    local lastFetch = 0
+    local applySelfState
+
+    local function isActive(e)
+        local exp = tonumber(e.expiresAt)
+        return (not e.revokedAt) and exp ~= nil and os.time() < exp
+    end
+
+    local function entryMatches(e, userId, name)
+        if tonumber(e.userId) == tonumber(userId) then return true end
+        if name and e.username and tostring(e.username):lower() == tostring(name):lower() then return true end
+        return false
+    end
+
+    -- returns active ban, active mute for this user
+    local function activeFor(userId, name)
+        local ban, mute
+        for _, e in ipairs(bans) do
+            if type(e) == "table" and isActive(e) and entryMatches(e, userId, name) then
+                if e.type == "ban" then
+                    ban = ban or e
+                elseif e.type == "mute" then
+                    mute = mute or e
+                end
+            end
+        end
+        return ban, mute
+    end
+
+    local function selfActive()
+        if me.UserId == OWNER_ID then return nil, nil end
+        return activeFor(me.UserId, me.Name)
+    end
+
+    local function httpGet(url)
+        if httpRequest then
+            local ok, res = pcall(httpRequest, {Url = url, Method = "GET"})
+            if ok and type(res) == "table" and tonumber(res.StatusCode) == 200 and type(res.Body) == "string" then
+                return res.Body
+            end
+            return nil
+        end
+        local ok, body = pcall(function()
+            return game:HttpGet(url)
+        end)
+        if ok and type(body) == "string" then return body end
+        return nil
+    end
+
+    local function fetchBans()
+        lastFetch = os.clock()
+        local body = httpGet(RAW_URL .. "?cb=" .. tostring(os.time()) .. tostring(math.random(1000, 9999)))
+        if not body then return false end
+
+        local ok, data = pcall(function()
+            return HttpService:JSONDecode(body)
+        end)
+        if not ok or type(data) ~= "table" or type(data.entries) ~= "table" then return false end
+
+        bans = data.entries
+        applySelfState()
+        if historyRebuild then pcall(historyRebuild) end
+        return true
+    end
+
+    ---------------------------------------------------------------- self state (ban lock / mute)
+    local overlay = mk("Frame", {
+        Name = "HBBanOverlay",
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = PURPLE,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        Active = true,
+        Visible = false,
+        ZIndex = 40,
+    }, frame)
+
+    local ring = mk("Frame", {
+        Size = UDim2.new(0, 38, 0, 38),
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 40),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 41,
+    }, overlay)
+    mk("UICorner", {CornerRadius = UDim.new(0.5, 0)}, ring)
+    local ringStroke = addStroke(ring)
+    ringStroke.Thickness = 6
+
+    local lockBody = mk("Frame", {
+        Size = UDim2.new(0, 54, 0, 38),
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 60),
+        BackgroundColor3 = WHITE,
+        BorderSizePixel = 0,
+        ZIndex = 42,
+    }, overlay)
+    mk("UICorner", {CornerRadius = UDim.new(0, 6)}, lockBody)
+
+    local keyhole = mk("Frame", {
+        Size = UDim2.new(0, 9, 0, 9),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.4, 0),
+        BackgroundColor3 = PURPLE,
+        BorderSizePixel = 0,
+        ZIndex = 43,
+    }, lockBody)
+    mk("UICorner", {CornerRadius = UDim.new(0.5, 0)}, keyhole)
+    mk("Frame", {
+        Size = UDim2.new(0, 4, 0, 11),
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0.55, 0),
+        BackgroundColor3 = PURPLE,
+        BorderSizePixel = 0,
+        ZIndex = 43,
+    }, lockBody)
+
+    mk("TextLabel", {
+        Size = UDim2.new(1, -20, 0, 22),
+        Position = UDim2.new(0, 10, 0, 106),
+        BackgroundTransparency = 1,
+        Text = "BANNED",
+        TextColor3 = WHITE,
+        Font = Enum.Font.GothamBold,
+        TextSize = 18,
+        ZIndex = 41,
+    }, overlay)
+
+    local banReason = mk("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 64),
+        Position = UDim2.new(0, 12, 0, 132),
+        BackgroundTransparency = 1,
+        Text = "",
+        TextColor3 = WHITE,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 14,
+        TextWrapped = true,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        ZIndex = 41,
+    }, overlay)
+
+    local banUntil = mk("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 16),
+        Position = UDim2.new(0, 12, 1, -24),
+        BackgroundTransparency = 1,
+        Text = "",
+        TextColor3 = GRAY,
+        Font = Enum.Font.Gotham,
+        TextSize = 11,
+        ZIndex = 41,
+    }, overlay)
+
+    local muteBanner = mk("TextLabel", {
+        Name = "HBMuteBanner",
+        Size = UDim2.new(1, -12, 0, 28),
+        Position = UDim2.new(0, 6, 0, 150),
+        BackgroundColor3 = DARK,
+        BorderSizePixel = 0,
+        Text = "",
+        TextColor3 = Color3.fromRGB(255, 200, 120),
+        Font = Enum.Font.GothamMedium,
+        TextSize = 10,
+        TextWrapped = true,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Active = true,
+        Visible = false,
+        ZIndex = 30,
+    }, frame)
+    addStroke(muteBanner, ORANGE)
+
+    applySelfState = function()
+        local ban, mute = selfActive()
+
+        if ban then
+            banReason.Text = tostring(ban.reason or "No reason given")
+            banUntil.Text = "Until: " .. fmtDate(ban.expiresAt)
+            overlay.Visible = true
+            pcall(function() inputBox:ReleaseFocus() end)
+            if closeButton then closeButton.ZIndex = 45 end
+            if hideButton then hideButton.ZIndex = 45 end
+        else
+            overlay.Visible = false
+            if closeButton then closeButton.ZIndex = 1 end
+            if hideButton then hideButton.ZIndex = 1 end
+        end
+
+        if mute and not ban then
+            muteBanner.Text = "MUTED until " .. fmtDate(mute.expiresAt) .. ": " .. tostring(mute.reason or "No reason given")
+            muteBanner.Visible = true
+            inputBox.TextEditable = false
+            inputBox.Text = ""
+            pcall(function() inputBox:ReleaseFocus() end)
+        else
+            muteBanner.Visible = false
+            inputBox.TextEditable = true
+        end
+    end
+
+    -- hooks used by the patched chat
+    G.HBFE_mod_cansend = function()
+        local ban, mute = selfActive()
+        return not (ban or mute)
+    end
+
+    G.HBFE_mod_drop = function(userId, name)
+        local ban = selfActive()
+        if ban then return true end
+        if tonumber(userId) == OWNER_ID then return false end
+        local b, m = activeFor(userId, name)
+        return (b or m) and true or false
+    end
+
+    G.HBFE_mod_refresh = function()
+        if os.clock() - lastFetch < 8 then return end
+        task.spawn(fetchBans)
+    end
+
+    task.spawn(function()
+        while screenGui.Parent do
+            fetchBans()
+            for _ = 1, POLL_EVERY do
+                if not screenGui.Parent then return end
+                task.wait(1)
+            end
+        end
+    end)
+
+    task.spawn(function()
+        while screenGui.Parent do
+            applySelfState()
+            task.wait(15)
+        end
+    end)
+
+    ---------------------------------------------------------------- owner panel
+    if me.UserId ~= OWNER_ID then return end
+
+    local UNITS = {
+        {label = "hours", seconds = 3600},
+        {label = "days", seconds = 86400},
+        {label = "months", seconds = 30 * 86400},
+        {label = "years", seconds = 365 * 86400},
+    }
+
+    local wins = {}
+
+    local function closeWin(name)
+        local w = wins[name]
+        if w then
+            pcall(function() w:Destroy() end)
+            wins[name] = nil
+        end
+        if name == "HBModHistory" then historyRebuild = nil end
+    end
+
+    local function makeWindow(name, w, h, ox, oy, titleText)
+        closeWin(name)
+        local win = mk("Frame", {
+            Name = name,
+            Size = UDim2.new(0, w, 0, h),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, ox, 0.5, oy),
+            BackgroundColor3 = PURPLE,
+            BackgroundTransparency = 0.05,
+            BorderSizePixel = 0,
+            Active = true,
+            Draggable = true,
+            ZIndex = 60,
+        }, screenGui)
+        addStroke(win)
+        mk("UIScale", {Scale = SCALE}, win)
+
+        mk("TextLabel", {
+            Size = UDim2.new(1, -90, 0, 24),
+            Position = UDim2.new(0, 10, 0, 4),
+            BackgroundTransparency = 1,
+            Text = titleText,
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 14,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, win)
+
+        local x = mk("TextButton", {
+            Size = UDim2.new(0, 24, 0, 18),
+            Position = UDim2.new(1, -30, 0, 7),
+            BackgroundColor3 = PURPLE,
+            BorderSizePixel = 0,
+            Text = "X",
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 12,
+        }, win)
+        addStroke(x)
+        x.Activated:Connect(function()
+            closeWin(name)
+        end)
+
+        wins[name] = win
+        return win
+    end
+
+    local function closeAllWindows()
+        for name in pairs(wins) do
+            closeWin(name)
+        end
+    end
+
+    frame:GetPropertyChangedSignal("Visible"):Connect(function()
+        if not frame.Visible then closeAllWindows() end
+    end)
+
+    local function button(parent, text, size, pos, color, textSize)
+        local b = mk("TextButton", {
+            Size = size,
+            Position = pos,
+            BackgroundColor3 = color or PURPLE,
+            BorderSizePixel = 0,
+            Text = text,
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = textSize or 13,
+        }, parent)
+        addStroke(b)
+        return b
+    end
+
+    local function label(parent, text, size, pos, props)
+        local l = mk("TextLabel", {
+            Size = size,
+            Position = pos,
+            BackgroundTransparency = 1,
+            Text = text,
+            TextColor3 = WHITE,
+            Font = Enum.Font.Gotham,
+            TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, parent)
+        if props then
+            for k, v in pairs(props) do l[k] = v end
+        end
+        return l
+    end
+
+    ---------------------------------------------------------------- GitHub storage (owner only)
+    local function loadToken()
+        if G.HBFE_token and #G.HBFE_token > 10 then return G.HBFE_token end
+        if isfile and readfile then
+            local ok, t = pcall(function()
+                if isfile(TOKEN_FILE) then return readfile(TOKEN_FILE) end
+            end)
+            if ok and type(t) == "string" then
+                t = t:gsub("%s", "")
+                if #t > 10 then
+                    G.HBFE_token = t
+                    return t
+                end
+            end
+        end
+        return nil
+    end
+
+    local function saveToken(t)
+        t = tostring(t or ""):gsub("%s", "")
+        if #t <= 10 then return false end
+        G.HBFE_token = t
+        if writefile then pcall(writefile, TOKEN_FILE, t) end
+        return true
+    end
+
+    local function ghRequest(method, body)
+        local token = loadToken()
+        if not token then return nil, "no token" end
+        if not httpRequest then return nil, "executor has no request function" end
+
+        local url = API_URL
+        if method == "GET" then url = url .. "?ref=" .. BRANCH end
+
+        local ok, res = pcall(httpRequest, {
+            Url = url,
+            Method = method,
+            Headers = {
+                ["Authorization"] = "Bearer " .. token,
+                ["Accept"] = "application/vnd.github+json",
+                ["Content-Type"] = "application/json",
+                ["X-GitHub-Api-Version"] = "2022-11-28",
+            },
+            Body = body,
+        })
+        if not ok or type(res) ~= "table" then return nil, "request failed" end
+        return res, tonumber(res.StatusCode) or 0
+    end
+
+    -- returns entries, sha, errorMessage
+    local function readRemote()
+        local res, code = ghRequest("GET")
+        if not res then return nil, nil, code end
+        if code == 404 then return {}, nil, nil end
+        if code == 401 or code == 403 then return nil, nil, "token rejected (HTTP " .. code .. ")" end
+        if code ~= 200 then return nil, nil, "HTTP " .. code end
+
+        local ok, data = pcall(function()
+            return HttpService:JSONDecode(res.Body)
+        end)
+        if not ok or type(data) ~= "table" then return nil, nil, "bad response" end
+
+        local content = b64dec(tostring(data.content or ""))
+        if content:match("^%s*$") then return {}, data.sha, nil end
+
+        local okp, parsed = pcall(function()
+            return HttpService:JSONDecode(content)
+        end)
+        if not okp or type(parsed) ~= "table" or type(parsed.entries) ~= "table" then
+            return nil, nil, FILE .. " is not valid (not overwritten)"
+        end
+        return parsed.entries, data.sha, nil
+    end
+
+    -- returns ok, errorMessage ("conflict" = somebody changed the file meanwhile)
+    local function writeRemote(entries, sha, message)
+        local payload = {
+            message = message,
+            content = b64enc(HttpService:JSONEncode({entries = entries})),
+            branch = BRANCH,
+        }
+        if sha then payload.sha = sha end
+
+        local res, code = ghRequest("PUT", HttpService:JSONEncode(payload))
+        if not res then return false, code end
+        if code == 200 or code == 201 then return true end
+        if code == 409 or code == 422 then return false, "conflict" end
+        if code == 401 or code == 403 or code == 404 then
+            return false, "no write access (HTTP " .. code .. "): check the token"
+        end
+        return false, "HTTP " .. code
+    end
+
+    local function modifyRemote(mutator, message)
+        for _ = 1, 3 do
+            local entries, sha, err = readRemote()
+            if not entries then return false, err end
+
+            mutator(entries)
+
+            local ok, werr = writeRemote(entries, sha, message)
+            if ok then
+                bans = entries
+                applySelfState()
+                if historyRebuild then pcall(historyRebuild) end
+                if G.HBFE_publish then
+                    pcall(G.HBFE_publish, {t = "banupdate"}, "hbfe-global")
+                end
+                return true
+            end
+            if werr ~= "conflict" then return false, werr end
+            task.wait(1)
+        end
+        return false, "conflict, try again"
+    end
+
+    ---------------------------------------------------------------- token window
+    local function openTokenWindow(afterSave)
+        local win = makeWindow("HBModToken", 340, 190, 0, 0, "GitHub token")
+
+        label(win, "Needed once to save bans to " .. FILE .. ". Paste a fine-grained token with Contents: Read and write for this repo. It is kept only on this device.", UDim2.new(1, -24, 0, 56), UDim2.new(0, 12, 0, 34), {
+            TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            TextSize = 11,
+            TextColor3 = GRAY,
+        })
+
+        local box = mk("TextBox", {
+            Size = UDim2.new(1, -24, 0, 30),
+            Position = UDim2.new(0, 12, 0, 96),
+            BackgroundColor3 = DARK,
+            BorderSizePixel = 0,
+            PlaceholderText = "github_pat_...",
+            PlaceholderColor3 = GRAY,
+            Text = "",
+            TextColor3 = WHITE,
+            Font = Enum.Font.Code,
+            TextSize = 12,
+            ClearTextOnFocus = false,
+        }, win)
+        addStroke(box)
+
+        local status = label(win, "", UDim2.new(1, -150, 0, 30), UDim2.new(0, 12, 1, -40), {
+            TextWrapped = true,
+            TextSize = 11,
+        })
+
+        local save = button(win, "SAVE", UDim2.new(0, 110, 0, 30), UDim2.new(1, -122, 1, -40), GREEN)
+        save.Activated:Connect(function()
+            if saveToken(box.Text) then
+                closeWin("HBModToken")
+                if afterSave then afterSave() end
+            else
+                status.Text = "Token looks too short"
+            end
+        end)
+    end
+
+    ---------------------------------------------------------------- candidates + action window
+    local function candidates()
+        local list, seenIds = {}, {}
+
+        local presence = G.HBFE_presence
+        if type(presence) == "table" then
+            for userId, info in pairs(presence) do
+                if userId ~= me.UserId and userId ~= OWNER_ID and type(info) == "table"
+                    and os.clock() - (info.lastSeen or 0) <= 25 then
+                    seenIds[userId] = true
+                    table.insert(list, {
+                        userId = userId,
+                        name = tostring(info.name or "?"),
+                        displayName = tostring(info.displayName or info.name or "?"),
+                        script = true,
+                    })
+                end
+            end
+        end
+
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= me and p.UserId ~= OWNER_ID and not seenIds[p.UserId] then
+                table.insert(list, {
+                    userId = p.UserId,
+                    name = p.Name,
+                    displayName = p.DisplayName,
+                    script = false,
+                })
+            end
+        end
+
+        table.sort(list, function(a, b)
+            if a.script ~= b.script then return a.script end
+            return a.displayName:lower() < b.displayName:lower()
+        end)
+        return list
+    end
+
+    local function openAction(kind, c)
+        local isBan = kind == "ban"
+        local win = makeWindow("HBModAction", 340, 270, 0, 20, (isBan and "BAN" or "MUTE") .. " player")
+
+        label(win, "Display name:  " .. c.displayName, UDim2.new(1, -24, 0, 18), UDim2.new(0, 12, 0, 34), {Font = Enum.Font.GothamBold, TextTruncate = Enum.TextTruncate.AtEnd})
+        label(win, "Username:  @" .. c.name, UDim2.new(1, -24, 0, 18), UDim2.new(0, 12, 0, 54), {TextTruncate = Enum.TextTruncate.AtEnd})
+        label(win, "User ID:  " .. tostring(c.userId), UDim2.new(1, -24, 0, 18), UDim2.new(0, 12, 0, 74))
+
+        local numberBox = mk("TextBox", {
+            Size = UDim2.new(0, 120, 0, 28),
+            Position = UDim2.new(0, 12, 0, 102),
+            BackgroundColor3 = DARK,
+            BorderSizePixel = 0,
+            PlaceholderText = "Number",
+            PlaceholderColor3 = GRAY,
+            Text = "",
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 14,
+            ClearTextOnFocus = false,
+        }, win)
+        addStroke(numberBox)
+        numberBox:GetPropertyChangedSignal("Text"):Connect(function()
+            local digits = numberBox.Text:gsub("%D", "")
+            if #digits > 4 then digits = digits:sub(1, 4) end
+            if digits ~= numberBox.Text then numberBox.Text = digits end
+        end)
+
+        local unitIndex = 1
+        local unitBtn = button(win, UNITS[1].label .. "  v", UDim2.new(0, 120, 0, 28), UDim2.new(0, 140, 0, 102), PURPLE, 13)
+
+        label(win, "Reason (the player will see it):", UDim2.new(1, -24, 0, 16), UDim2.new(0, 12, 0, 138), {TextSize = 11, TextColor3 = GRAY})
+        local reasonBox = mk("TextBox", {
+            Size = UDim2.new(1, -24, 0, 58),
+            Position = UDim2.new(0, 12, 0, 156),
+            BackgroundColor3 = DARK,
+            BorderSizePixel = 0,
+            PlaceholderText = "Why?",
+            PlaceholderColor3 = GRAY,
+            Text = "",
+            TextColor3 = WHITE,
+            Font = Enum.Font.Gotham,
+            TextSize = 13,
+            TextWrapped = true,
+            MultiLine = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            ClearTextOnFocus = false,
+        }, win)
+        addStroke(reasonBox)
+        reasonBox:GetPropertyChangedSignal("Text"):Connect(function()
+            local t = truncate(reasonBox.Text, MAX_REASON)
+            if t ~= reasonBox.Text then reasonBox.Text = t end
+        end)
+
+        local dropdown = mk("ScrollingFrame", {
+            Size = UDim2.new(0, 120, 0, 78),
+            Position = UDim2.new(0, 140, 0, 132),
+            BackgroundColor3 = DARK,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 4,
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            Visible = false,
+            ZIndex = 20,
+        }, win)
+        addStroke(dropdown)
+        mk("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, dropdown)
+
+        for i, unit in ipairs(UNITS) do
+            local opt = mk("TextButton", {
+                Size = UDim2.new(1, -8, 0, 26),
+                BackgroundColor3 = PURPLE,
+                BorderSizePixel = 0,
+                Text = unit.label,
+                TextColor3 = WHITE,
+                Font = Enum.Font.GothamBold,
+                TextSize = 13,
+                LayoutOrder = i,
+                ZIndex = 21,
+            }, dropdown)
+            opt.Activated:Connect(function()
+                unitIndex = i
+                unitBtn.Text = unit.label .. "  v"
+                dropdown.Visible = false
+            end)
+        end
+
+        unitBtn.Activated:Connect(function()
+            dropdown.Visible = not dropdown.Visible
+        end)
+
+        local status = label(win, "", UDim2.new(1, -150, 0, 30), UDim2.new(0, 12, 1, -42), {TextWrapped = true, TextSize = 11})
+        local confirm = button(win, isBan and "BAN" or "MUTE", UDim2.new(0, 110, 0, 32), UDim2.new(1, -122, 1, -42), isBan and RED or ORANGE, 14)
+
+        local busy = false
+        confirm.Activated:Connect(function()
+            if busy then return end
+
+            local n = tonumber(numberBox.Text)
+            if not n or n < 1 or n ~= math.floor(n) then
+                status.Text = "Enter a whole number"
+                return
+            end
+
+            if not loadToken() then
+                status.Text = "Token needed"
+                openTokenWindow(function() openAction(kind, c) end)
+                return
+            end
+
+            local unit = UNITS[unitIndex]
+            local seconds = math.min(n * unit.seconds, 200 * 365 * 86400)
+            local reason = clean(reasonBox.Text, MAX_REASON)
+            if reason == "" then reason = "No reason given" end
+
+            local entry = {
+                id = HttpService:GenerateGUID(false),
+                userId = c.userId,
+                username = c.name,
+                displayName = c.displayName,
+                type = kind,
+                reason = reason,
+                createdAt = os.time(),
+                expiresAt = os.time() + seconds,
+                duration = tostring(n) .. " " .. unit.label,
+                by = me.UserId,
+            }
+
+            busy = true
+            status.Text = "Saving..."
+            task.spawn(function()
+                local ok, err = modifyRemote(function(entries)
+                    table.insert(entries, entry)
+                end, (isBan and "ban " or "mute ") .. tostring(c.userId))
+
+                busy = false
+                if not win.Parent then return end
+                if ok then
+                    note((isBan and "Banned " or "Muted ") .. c.displayName .. " for " .. entry.duration)
+                    closeWin("HBModAction")
+                    closeWin("HBModList")
+                else
+                    status.Text = "Error: " .. tostring(err)
+                end
+            end)
+        end)
+    end
+
+    local function openPlayerList(kind)
+        local isBan = kind == "ban"
+        local win = makeWindow("HBModList", 300, 270, -40, -10, (isBan and "BAN" or "MUTE") .. " - choose player")
+
+        local scroll = mk("ScrollingFrame", {
+            Size = UDim2.new(1, -16, 1, -42),
+            Position = UDim2.new(0, 8, 0, 34),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 4,
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+        }, win)
+        mk("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, scroll)
+
+        local list = candidates()
+        if #list == 0 then
+            label(scroll, "Nobody to choose from", UDim2.new(1, -8, 0, 22), UDim2.new(0, 0, 0, 0), {TextColor3 = GRAY})
+            return
+        end
+
+        for i, c in ipairs(list) do
+            local row = mk("TextButton", {
+                Size = UDim2.new(1, -8, 0, 30),
+                BackgroundColor3 = PURPLE,
+                BackgroundTransparency = c.script and 0.2 or 0.55,
+                BorderSizePixel = 0,
+                Text = c.displayName .. (c.script and "" or "   (no script)"),
+                TextColor3 = c.script and WHITE or GRAY,
+                Font = Enum.Font.GothamBold,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                LayoutOrder = i,
+            }, scroll)
+            addStroke(row)
+            mk("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 6)}, row)
+            row.Activated:Connect(function()
+                openAction(kind, c)
+            end)
+        end
+    end
+
+    ---------------------------------------------------------------- history
+    local function statusOf(e)
+        if e.revokedAt then return "removed" end
+        if isActive(e) then return "active" end
+        return "expired"
+    end
+
+    local function openEntry(e)
+        local win = makeWindow("HBModEntry", 340, 290, 30, 10, "Details")
+        local kindText = tostring(e.type or "?"):upper()
+
+        local text = table.concat({
+            "Type:  " .. kindText,
+            "Display name:  " .. tostring(e.displayName or "?"),
+            "Username:  @" .. tostring(e.username or "?"),
+            "User ID:  " .. tostring(e.userId or "?"),
+            "Reason:  " .. tostring(e.reason or "-"),
+            "Issued:  " .. fmtDate(e.createdAt) .. "  (" .. tostring(e.duration or "?") .. ")",
+            "Until:  " .. fmtDate(e.expiresAt),
+            "Status:  " .. statusOf(e) .. (e.revokedAt and (" (" .. fmtDate(e.revokedAt) .. ")") or ""),
+        }, "\n")
+
+        label(win, text, UDim2.new(1, -24, 1, -90), UDim2.new(0, 12, 0, 34), {
+            TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            TextSize = 13,
+        })
+
+        local status = label(win, "", UDim2.new(1, -150, 0, 30), UDim2.new(0, 12, 1, -42), {TextWrapped = true, TextSize = 11})
+
+        if isActive(e) then
+            local remove = button(win, "REMOVE", UDim2.new(0, 110, 0, 32), UDim2.new(1, -122, 1, -42), GREEN, 13)
+            local busy = false
+            remove.Activated:Connect(function()
+                if busy then return end
+                if not loadToken() then
+                    status.Text = "Token needed"
+                    openTokenWindow(function() openEntry(e) end)
+                    return
+                end
+                busy = true
+                status.Text = "Saving..."
+                task.spawn(function()
+                    local ok, err = modifyRemote(function(entries)
+                        for _, item in ipairs(entries) do
+                            if item.id == e.id then item.revokedAt = os.time() end
+                        end
+                    end, "remove " .. tostring(e.userId))
+                    busy = false
+                    if not win.Parent then return end
+                    if ok then
+                        note("Removed " .. kindText:lower() .. " for " .. tostring(e.displayName))
+                        closeWin("HBModEntry")
+                    else
+                        status.Text = "Error: " .. tostring(err)
+                    end
+                end)
+            end)
+        end
+    end
+
+    local function openHistory()
+        local win = makeWindow("HBModHistory", 340, 290, 0, 0, "History")
+
+        local refresh = button(win, "R", UDim2.new(0, 24, 0, 18), UDim2.new(1, -58, 0, 7), PURPLE, 12)
+
+        local scroll = mk("ScrollingFrame", {
+            Size = UDim2.new(1, -16, 1, -42),
+            Position = UDim2.new(0, 8, 0, 34),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 4,
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+        }, win)
+        mk("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, scroll)
+
+        local function rebuild()
+            for _, child in ipairs(scroll:GetChildren()) do
+                if child:IsA("TextButton") or child:IsA("TextLabel") then
+                    child:Destroy()
+                end
+            end
+
+            local list = {}
+            for _, e in ipairs(bans) do
+                if type(e) == "table" then table.insert(list, e) end
+            end
+            table.sort(list, function(a, b)
+                return (tonumber(a.createdAt) or 0) > (tonumber(b.createdAt) or 0)
+            end)
+
+            if #list == 0 then
+                label(scroll, "Nobody was banned or muted yet", UDim2.new(1, -8, 0, 22), UDim2.new(0, 0, 0, 0), {TextColor3 = GRAY})
+                return
+            end
+
+            for i, e in ipairs(list) do
+                local active = isActive(e)
+                local isBan = e.type == "ban"
+                local row = mk("TextButton", {
+                    Size = UDim2.new(1, -8, 0, 46),
+                    BackgroundColor3 = PURPLE,
+                    BackgroundTransparency = active and 0.15 or 0.6,
+                    BorderSizePixel = 0,
+                    Text = "",
+                    LayoutOrder = i,
+                }, scroll)
+                addStroke(row)
+
+                label(row, tostring(e.displayName or "?") .. "  (@" .. tostring(e.username or "?") .. ")",
+                    UDim2.new(1, -70, 0, 18), UDim2.new(0, 8, 0, 4),
+                    {Font = Enum.Font.GothamBold, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd})
+
+                label(row, statusOf(e) .. " | " .. tostring(e.reason or "-"),
+                    UDim2.new(1, -16, 0, 16), UDim2.new(0, 8, 0, 25),
+                    {TextSize = 10, TextColor3 = GRAY, TextTruncate = Enum.TextTruncate.AtEnd})
+
+                label(row, isBan and "BAN" or "MUTE",
+                    UDim2.new(0, 56, 0, 18), UDim2.new(1, -62, 0, 4),
+                    {
+                        Font = Enum.Font.GothamBold,
+                        TextSize = 12,
+                        TextXAlignment = Enum.TextXAlignment.Right,
+                        TextColor3 = active and (isBan and Color3.fromRGB(255, 90, 110) or Color3.fromRGB(255, 180, 70)) or GRAY,
+                    })
+
+                row.Activated:Connect(function()
+                    openEntry(e)
+                end)
+            end
+        end
+
+        historyRebuild = rebuild
+        rebuild()
+
+        refresh.Activated:Connect(function()
+            task.spawn(fetchBans)
+        end)
+    end
+
+    ---------------------------------------------------------------- menu + BAN button
+    local function openMenu()
+        local win = makeWindow("HBModMenu", 220, 190, 0, 0, "Moderation")
+        local banB = button(win, "BAN", UDim2.new(1, -24, 0, 36), UDim2.new(0, 12, 0, 38), RED, 15)
+        local muteB = button(win, "MUTE", UDim2.new(1, -24, 0, 36), UDim2.new(0, 12, 0, 80), ORANGE, 15)
+        local histB = button(win, "HISTORY", UDim2.new(1, -24, 0, 36), UDim2.new(0, 12, 0, 122), PURPLE, 15)
+
+        banB.Activated:Connect(function() openPlayerList("ban") end)
+        muteB.Activated:Connect(function() openPlayerList("mute") end)
+        histB.Activated:Connect(function() openHistory() end)
+    end
+
+    local modButton = mk("TextButton", {
+        Name = "HBModButton",
+        Size = UDim2.new(0, 40, 0, 22),
+        Position = UDim2.new(1, 4, 0, 44),
+        BackgroundColor3 = PURPLE,
+        BorderSizePixel = 0,
+        Text = "BAN",
+        TextColor3 = WHITE,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        ZIndex = 8,
+    }, frame)
+    addStroke(modButton)
+
+    modButton.Activated:Connect(function()
+        if wins.HBModMenu then
+            closeAllWindows()
+        else
+            openMenu()
+        end
+    end)
+end
+
+
 local fn, err = loadstring(patched)
 if not fn then
     note("PATCH COMPILE ERROR, running original: " .. tostring(err))
@@ -557,4 +1655,9 @@ if ok3 then
     note("4/4 ready: Executs > View Id players")
 else
     note("ADDON ERROR: " .. tostring(err3))
+end
+
+local okMod, errMod = pcall(moderationAddon)
+if not okMod then
+    note("MODERATION ERROR: " .. tostring(errMod))
 end
