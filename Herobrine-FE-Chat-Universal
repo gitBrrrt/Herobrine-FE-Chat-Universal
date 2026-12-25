@@ -1,6 +1,3 @@
--- ============================================================
--- Herobrine FE Chat Universal (loader + addons)
--- ============================================================
 local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
 local TeleportService = game:GetService("TeleportService")
