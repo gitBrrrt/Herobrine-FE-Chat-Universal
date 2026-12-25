@@ -80,18 +80,39 @@ patched = patchOnce(patched, "local function sendMessage()", function(a)
 ]==]
 end, "send guard")
 
+-- FIX: полностью отключаем изменение размера frame в setMenuLayout
 patched = patchOnce(patched, "frame.Size = UDim2.new(0, 280, 0, inputY + 111)", function(a)
-    return "-- FIX: размер GUI не меняется при открытии меню"
+    return "-- FIX: frame.Size не меняется"
 end, "menu size lock")
 
+-- FIX: фиксируем позицию поля ввода и кнопок внизу
+patched = patchOnce(patched, "inputBox.Position = UDim2.new(0, 7, 0, inputY)", function(a)
+    return "inputBox.Position = UDim2.new(0, 7, 0, 164)"
+end, "input pos lock")
+
+patched = patchOnce(patched, "sendButton.Position = UDim2.new(1, -67, 0, inputY)", function(a)
+    return "sendButton.Position = UDim2.new(1, -67, 0, 164)"
+end, "send pos lock")
+
+patched = patchOnce(patched, "modeButton.Position = UDim2.new(0, 7, 0, inputY + 32)", function(a)
+    return "modeButton.Position = UDim2.new(0, 7, 0, 196)"
+end, "mode pos lock")
+
+patched = patchOnce(patched, "statusLabel.Position = UDim2.new(0, 7, 0, inputY + 62)", function(a)
+    return "statusLabel.Position = UDim2.new(0, 7, 0, 226)"
+end, "status pos lock")
+
+-- FIX: прокрутка во всех панелях (Service/Executs/Settings)
 patched = patchOnce(patched, "p.ScrollBarThickness = 3", function(a)
     return [[p.ScrollBarThickness = 6
     p.ScrollingEnabled = true
     p.ScrollingDirection = Enum.ScrollingDirection.Y
     p.ElasticBehavior = Enum.ElasticBehavior.Never
-    p.AutomaticCanvasSize = Enum.AutomaticSize.Y]]
+    p.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    p.CanvasSize = UDim2.new(0, 0, 0, 400)]]
 end, "panel scroll")
 
+-- FIX: тост меньше, обводка на окно
 patched = patchOnce(patched, "toast.Size = UDim2.new(0, 260, 0, 42)", function(a)
     return "toast.Size = UDim2.new(0, 200, 0, 32)"
 end, "toast size")
@@ -1164,11 +1185,11 @@ local function moderationAddon()
         histB.Activated:Connect(function() openHistory() end)
     end
 
-    -- FIX: BAN слева от трёх полосок (≡)
+    -- FIX: BAN правее ≡ (под строкой X/-/≡)
     local modButton = mk("TextButton", {
         Name = "HBModButton",
         Size = UDim2.new(0, 40, 0, 20),
-        Position = UDim2.new(1, -150, 0, 4),
+        Position = UDim2.new(1, -48, 0, 28),
         BackgroundColor3 = PURPLE,
         BorderSizePixel = 0,
         Text = "BAN",
@@ -1256,17 +1277,27 @@ local ok3, err3 = pcall(function()
     end
     assert(frame, "main frame not found")
 
-    -- FIX 1: GUI не меняет размер
+    -- FIX 1: frame и панели НЕ меняют размер
     do
-        local baseSize = frame.Size
+        local baseFrame = frame.Size
         frame:GetPropertyChangedSignal("Size"):Connect(function()
-            if frame.Size ~= baseSize then
-                frame.Size = baseSize
+            if frame.Size ~= baseFrame then
+                frame.Size = baseFrame
             end
         end)
+        for _, c in ipairs(frame:GetChildren()) do
+            if c:IsA("ScrollingFrame") then
+                local base = c.Size
+                c:GetPropertyChangedSignal("Size"):Connect(function()
+                    if c.Size ~= base then
+                        c.Size = base
+                    end
+                end)
+            end
+        end
     end
 
-    local friendsPanel, settingsPanel
+    local friendsPanel, settingsPanel, servicePanel
     for _, c in ipairs(frame:GetChildren()) do
         if c:IsA("ScrollingFrame") then
             for _, d in ipairs(c:GetChildren()) do
@@ -1275,6 +1306,8 @@ local ok3, err3 = pcall(function()
                         friendsPanel = c
                     elseif d.Text == "Settings" then
                         settingsPanel = c
+                    elseif d.Text:find("Select service") then
+                        servicePanel = c
                     end
                 end
             end
@@ -1287,19 +1320,20 @@ local ok3, err3 = pcall(function()
         scroll.ScrollingEnabled = true
         scroll.ScrollingDirection = Enum.ScrollingDirection.Y
         scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 400)
         scroll.ScrollBarThickness = 6
         scroll.ElasticBehavior = Enum.ElasticBehavior.Never
         scroll.ClipsDescendants = true
     end
     ensureScrollable(friendsPanel)
     ensureScrollable(settingsPanel)
+    if servicePanel then ensureScrollable(servicePanel) end
 
     task.spawn(function()
         task.wait(3)
         local p = ((getgenv and getgenv()) or _G).HBFE_presence
         if type(p) ~= "table" then
-            note("PRESENCE NIL — патч не сработал")
+            note("PRESENCE NIL")
         else
             local n = 0
             for _ in pairs(p) do n = n + 1 end
@@ -1819,7 +1853,7 @@ local ok3, err3 = pcall(function()
         end
     end
 
-    -- FIX 2: View Id players — внутри friendsPanel, под заголовком
+    -- FIX: View Id players — внутри friendsPanel, под заголовком
     local viewBtn = mk("TextButton", {
         Name = "ViewIdPlayers",
         Size = UDim2.new(1, -10, 0, 18),
@@ -1850,7 +1884,7 @@ local ok3, err3 = pcall(function()
         if listWin then closeList() else openList() end
     end)
 
-    -- FIX 3: цвет кнопок меняется, текст и обводка — белые
+    -- FIX: цвет кнопок меняется, текст и обводка — белые
     do
         local function recolorButtons(c)
             for _, obj in ipairs(frame:GetDescendants()) do
