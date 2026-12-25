@@ -81,8 +81,21 @@ patched = patchOnce(patched, "local function sendMessage()", function(a)
 ]==]
 end, "send guard")
 
+-- FIX: не менять размер GUI при открытии меню (≡)
+patched = patchOnce(patched, "frame.Size = UDim2.new(0, 280, 0, inputY + 111)", function(a)
+    return "-- FIX: размер GUI не меняется при открытии меню"
+end, "menu size lock")
+
+-- FIX: нормальная прокрутка в Service / Executs / Settings
+patched = patchOnce(patched, "p.ScrollBarThickness = 3", function(a)
+    return [[p.ScrollBarThickness = 6
+    p.ScrollingEnabled = true
+    p.ElasticBehavior = Enum.ElasticBehavior.Never
+    p.AutomaticCanvasSize = Enum.AutomaticSize.Y]]
+end, "panel scroll")
+
 -- ================================================================
--- MODERATION ADDON (ban / mute / history) — сохранён из твоего лоадера
+-- MODERATION ADDON (ban / mute / history)
 -- ================================================================
 local function moderationAddon()
     local Players = game:GetService("Players")
@@ -950,7 +963,9 @@ local function moderationAddon()
             Position = UDim2.new(0, 8, 0, 34),
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            ScrollBarThickness = 4,
+            ScrollBarThickness = 5,
+            ScrollingEnabled = true,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             CanvasSize = UDim2.new(0, 0, 0, 0),
         }, win)
@@ -1054,7 +1069,9 @@ local function moderationAddon()
             Position = UDim2.new(0, 8, 0, 34),
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            ScrollBarThickness = 4,
+            ScrollBarThickness = 5,
+            ScrollingEnabled = true,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             CanvasSize = UDim2.new(0, 0, 0, 0),
         }, win)
@@ -1180,7 +1197,7 @@ note("3/4 original started")
 task.wait(1)
 
 -- ================================================================
--- EXECUTS + SETTINGS ADDON (исправлен: info.time, плитка игроков)
+-- EXECUTS + SETTINGS ADDON
 -- ================================================================
 local ok3, err3 = pcall(function()
     local WHITE = Color3.fromRGB(255, 255, 255)
@@ -1226,7 +1243,6 @@ local ok3, err3 = pcall(function()
     end
     assert(frame, "main frame not found")
 
-    -- находим friendsPanel (Executs) и settingsPanel
     local friendsPanel, settingsPanel
     for _, c in ipairs(frame:GetChildren()) do
         if c:IsA("ScrollingFrame") then
@@ -1244,12 +1260,24 @@ local ok3, err3 = pcall(function()
     assert(friendsPanel, "Executs panel not found")
     assert(settingsPanel, "Settings panel not found")
 
-    -- === диагностика presence ===
+    -- гарантируем прокрутку
+    local function ensureScrollable(scroll)
+        scroll.ScrollingEnabled = true
+        scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+        scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+        scroll.ScrollBarThickness = 6
+        scroll.ElasticBehavior = Enum.ElasticBehavior.Never
+        scroll.ClipsDescendants = true
+    end
+    ensureScrollable(friendsPanel)
+    ensureScrollable(settingsPanel)
+
     task.spawn(function()
         task.wait(3)
         local p = ((getgenv and getgenv()) or _G).HBFE_presence
         if type(p) ~= "table" then
-            note("PRESENCE NIL — патч не сработал, Executs/Settings будут пусты")
+            note("PRESENCE NIL — патч не сработал")
         else
             local n = 0
             for _ in pairs(p) do n = n + 1 end
@@ -1309,7 +1337,6 @@ local ok3, err3 = pcall(function()
         note("Join failed: " .. tostring(message or result))
     end)
 
-    -- ИСПРАВЛЕНО: info.time вместо info.lastSeen
     local function onlineEntries()
         local presence = ((getgenv and getgenv()) or _G).HBFE_presence
         local now = os.clock()
@@ -1574,9 +1601,13 @@ local ok3, err3 = pcall(function()
             Position = UDim2.new(0, 8, 0, 34),
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            ScrollBarThickness = 4,
+            ScrollBarThickness = 6,
+            ScrollingEnabled = true,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             CanvasSize = UDim2.new(0, 0, 0, 0),
+            ElasticBehavior = Enum.ElasticBehavior.Never,
+            ClipsDescendants = true,
             ZIndex = 51,
         }, listWin)
         mk("UIListLayout", {
@@ -1600,11 +1631,11 @@ local ok3, err3 = pcall(function()
         mk("UIListLayout", {
             Padding = UDim.new(0, 6),
             SortOrder = Enum.SortOrder.LayoutOrder,
-            FillDirection = Enum.FillDirection.Horizontal,
-            HorizontalAlignment = Enum.HorizontalAlignment.Left,
+            FillDirection = Enum.FillDirection.Vertical,
+            HorizontalAlignment = Enum.HorizontalAlignment.Center,
         }, holder)
 
-        local titleLbl = mk("TextLabel", {
+        mk("TextLabel", {
             Size = UDim2.new(1, -10, 0, 18),
             BackgroundTransparency = 1,
             Text = "Players with script:",
@@ -1639,7 +1670,7 @@ local ok3, err3 = pcall(function()
             local info = e.info
             local uid = e.userId
             local card = mk("Frame", {
-                Size = UDim2.new(0, 110, 0, 150),
+                Size = UDim2.new(0, 230, 0, 150),
                 BackgroundColor3 = DARK,
                 BorderSizePixel = 0,
                 LayoutOrder = i,
@@ -1649,7 +1680,7 @@ local ok3, err3 = pcall(function()
 
             local av = mk("ImageLabel", {
                 Size = UDim2.new(0, 64, 0, 64),
-                Position = UDim2.new(0.5, -32, 0, 4),
+                Position = UDim2.new(0, 8, 0, 8),
                 BackgroundColor3 = BTN,
                 BorderSizePixel = 0,
                 ScaleType = Enum.ScaleType.Fit,
@@ -1669,67 +1700,121 @@ local ok3, err3 = pcall(function()
             end)
 
             mk("TextLabel", {
-                Size = UDim2.new(1, -8, 0, 16),
-                Position = UDim2.new(0, 4, 0, 72),
+                Size = UDim2.new(1, -84, 0, 16),
+                Position = UDim2.new(0, 78, 0, 8),
                 BackgroundTransparency = 1,
                 Text = tostring(info.displayName or info.name or "?"),
                 TextColor3 = WHITE,
                 Font = Enum.Font.GothamBold,
-                TextSize = 12,
+                TextSize = 13,
                 TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
                 ZIndex = 11,
             }, card)
 
             mk("TextLabel", {
-                Size = UDim2.new(1, -8, 0, 14),
-                Position = UDim2.new(0, 4, 0, 90),
+                Size = UDim2.new(1, -84, 0, 14),
+                Position = UDim2.new(0, 78, 0, 26),
                 BackgroundTransparency = 1,
                 Text = "@" .. tostring(info.name or "?"),
                 TextColor3 = GRAY,
                 Font = Enum.Font.Gotham,
-                TextSize = 10,
+                TextSize = 11,
                 TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
                 ZIndex = 11,
             }, card)
 
-            -- account: User ID
             mk("TextLabel", {
-                Size = UDim2.new(1, -8, 0, 12),
-                Position = UDim2.new(0, 4, 0, 106),
+                Size = UDim2.new(1, -84, 0, 14),
+                Position = UDim2.new(0, 78, 0, 44),
                 BackgroundTransparency = 1,
                 Text = "account: " .. tostring(uid),
                 TextColor3 = Color3.fromRGB(150, 150, 170),
                 Font = Enum.Font.Code,
-                TextSize = 9,
+                TextSize = 10,
                 TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
                 ZIndex = 11,
             }, card)
 
-            -- day: дата последнего presence
             mk("TextLabel", {
-                Size = UDim2.new(1, -8, 0, 12),
-                Position = UDim2.new(0, 4, 0, 120),
+                Size = UDim2.new(1, -84, 0, 14),
+                Position = UDim2.new(0, 78, 0, 60),
                 BackgroundTransparency = 1,
                 Text = "day: " .. os.date("%Y-%m-%d", os.time()),
                 TextColor3 = Color3.fromRGB(150, 150, 170),
                 Font = Enum.Font.Code,
-                TextSize = 9,
+                TextSize = 10,
+                TextXAlignment = Enum.TextXAlignment.Left,
                 ZIndex = 11,
             }, card)
 
-            card.Active = true
-            card.InputBegan:Connect(function(inp)
-                if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-                    openDetail(uid, info)
-                end
+            mk("TextLabel", {
+                Size = UDim2.new(1, -16, 0, 14),
+                Position = UDim2.new(0, 8, 0, 80),
+                BackgroundTransparency = 1,
+                Text = "game: " .. tostring(info.gameName or "?"),
+                TextColor3 = Color3.fromRGB(150, 150, 170),
+                Font = Enum.Font.Code,
+                TextSize = 10,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 11,
+            }, card)
+
+            mk("TextLabel", {
+                Size = UDim2.new(1, -16, 0, 14),
+                Position = UDim2.new(0, 8, 0, 96),
+                BackgroundTransparency = 1,
+                Text = "server: " .. tostring(info.jobId or "?"):sub(1, 32),
+                TextColor3 = Color3.fromRGB(150, 150, 170),
+                Font = Enum.Font.Code,
+                TextSize = 10,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 11,
+            }, card)
+
+            local joinBtn = mk("TextButton", {
+                Size = UDim2.new(0, 100, 0, 26),
+                Position = UDim2.new(0, 8, 1, -32),
+                BackgroundColor3 = Color3.fromRGB(40, 80, 160),
+                BorderSizePixel = 0,
+                Text = "Join",
+                TextColor3 = WHITE,
+                Font = Enum.Font.GothamBold,
+                TextSize = 12,
+                ZIndex = 11,
+            }, card)
+            addStroke(joinBtn)
+            joinBtn.Activated:Connect(function()
+                joinPlayerServer(info)
+            end)
+
+            local detailBtn = mk("TextButton", {
+                Size = UDim2.new(0, 100, 0, 26),
+                Position = UDim2.new(1, -108, 1, -32),
+                BackgroundColor3 = BTN,
+                BorderSizePixel = 0,
+                Text = "Details",
+                TextColor3 = WHITE,
+                Font = Enum.Font.GothamBold,
+                TextSize = 12,
+                ZIndex = 11,
+            }, card)
+            addStroke(detailBtn)
+            detailBtn.Activated:Connect(function()
+                openDetail(uid, info)
             end)
         end
     end
 
+    -- FIX: кнопка поднята наверх (было 48, стало 8)
     local viewBtn = mk("TextButton", {
         Name = "ViewIdPlayers",
         Size = UDim2.new(0, 94, 0, 16),
-        Position = UDim2.new(1, -108, 0, 48),
+        Position = UDim2.new(1, -108, 0, 8),
         BackgroundColor3 = PURPLE,
         BorderSizePixel = 0,
         Text = "View Id players",
