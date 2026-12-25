@@ -25,6 +25,7 @@ if not ok or type(src) ~= "string" or #src < 1000 then
 end
 note("2/4 downloaded " .. #src .. " bytes")
 
+-- ============ PATCH: export presence ============
 local patched = src
 do
     local anchor = "local presence = {}"
@@ -34,7 +35,7 @@ do
             .. "\npcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_presence = presence end)"
             .. src:sub(e + 1)
     else
-        note("patch anchor not found: player list unavailable")
+        note("PATCH FAIL: presence anchor missing — Executs/Settings will be empty")
     end
 end
 
@@ -47,7 +48,7 @@ local function patchOnce(text, anchor, build, label)
     return text
 end
 
--- moderation hooks (ban / mute): export publish, filter incoming packets, guard sending
+-- moderation hooks
 patched = patchOnce(patched, "local seenCount = 0", function(a)
     return "pcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_publish = publish end)\n" .. a
 end, "publish export")
@@ -80,6 +81,9 @@ patched = patchOnce(patched, "local function sendMessage()", function(a)
 ]==]
 end, "send guard")
 
+-- ================================================================
+-- MODERATION ADDON (ban / mute / history) — сохранён из твоего лоадера
+-- ================================================================
 local function moderationAddon()
     local Players = game:GetService("Players")
     local HttpService = game:GetService("HttpService")
@@ -94,15 +98,13 @@ local function moderationAddon()
     local UNDO_COLOR = Color3.fromRGB(75, 35, 120)
     local SCALE = 0.8
 
-    -- ===================== SETTINGS =====================
-    local OWNER_ID = 2753712408                       -- only this account sees the BAN button
+    local OWNER_ID = 2753712408
     local REPO = "gitBrrrt/Herobrine-FE-Chat-Universal"
     local BRANCH = "main"
-    local FILE = "bans.json"                           -- the ban list lives in this file of the repo
-    local TOKEN_FILE = "HBFE_admin_token.txt"          -- GitHub token is stored ONLY on your device
-    local POLL_EVERY = 20                              -- seconds between ban list refreshes
+    local FILE = "bans.json"
+    local TOKEN_FILE = "HBFE_admin_token.txt"
+    local POLL_EVERY = 20
     local MAX_REASON = 120
-    -- ====================================================
 
     local RAW_URL = "https://raw.githubusercontent.com/" .. REPO .. "/refs/heads/" .. BRANCH .. "/" .. FILE
     local API_URL = "https://api.github.com/repos/" .. REPO .. "/contents/" .. FILE
@@ -158,7 +160,6 @@ local function moderationAddon()
         return s
     end
 
-    ---------------------------------------------------------------- helpers
     local function truncate(text, maxLen)
         local ok, len = pcall(utf8.len, text)
         if ok and len then
@@ -227,7 +228,6 @@ local function moderationAddon()
         return out
     end
 
-    ---------------------------------------------------------------- ban data
     local G = (getgenv and getgenv()) or _G
     local bans = {}
     local historyRebuild = nil
@@ -246,7 +246,6 @@ local function moderationAddon()
         return false
     end
 
-    -- returns active ban, active mute for this user
     local function activeFor(userId, name)
         local ban, mute
         for _, e in ipairs(bans) do
@@ -281,7 +280,6 @@ local function moderationAddon()
         return nil
     end
 
-    -- minRev: when given, a response older than this revision is treated as stale
     local function fetchBans(minRev)
         lastFetch = os.clock()
         local body = httpGet(RAW_URL .. "?cb=" .. tostring(os.time()) .. tostring(math.random(1000, 9999)))
@@ -302,7 +300,6 @@ local function moderationAddon()
         return true
     end
 
-    ---------------------------------------------------------------- self state (ban lock / mute)
     local overlay = mk("Frame", {
         Name = "HBBanOverlay",
         Size = UDim2.new(1, 0, 1, 0),
@@ -435,7 +432,6 @@ local function moderationAddon()
         end
     end
 
-    -- hooks used by the patched chat
     G.HBFE_mod_cansend = function()
         local ban, mute = selfActive()
         return not (ban or mute)
@@ -488,7 +484,6 @@ local function moderationAddon()
         end
     end)
 
-    ---------------------------------------------------------------- owner panel
     if me.UserId ~= OWNER_ID then return end
 
     local UNITS = {
@@ -598,7 +593,6 @@ local function moderationAddon()
         return l
     end
 
-    ---------------------------------------------------------------- GitHub storage (owner only)
     local function loadToken()
         if G.HBFE_token and #G.HBFE_token > 10 then return G.HBFE_token end
         if isfile and readfile then
@@ -647,7 +641,6 @@ local function moderationAddon()
         return res, tonumber(res.StatusCode) or 0
     end
 
-    -- returns entries, sha, errorMessage, rev
     local function readRemote()
         local res, code = ghRequest("GET")
         if not res then return nil, nil, code end
@@ -672,7 +665,6 @@ local function moderationAddon()
         return parsed.entries, data.sha, nil, tonumber(parsed.rev) or 0
     end
 
-    -- returns ok, errorMessage ("conflict" = somebody changed the file meanwhile)
     local function writeRemote(entries, sha, message, rev)
         local payload = {
             message = message,
@@ -691,7 +683,6 @@ local function moderationAddon()
         return false, "HTTP " .. code
     end
 
-    -- tell everybody to reload the list (sent 3 times so nobody misses it)
     local function announce(rev)
         if not G.HBFE_publish then return end
         for _, d in ipairs({0, 3, 8}) do
@@ -724,7 +715,6 @@ local function moderationAddon()
         return false, "conflict, try again"
     end
 
-    ---------------------------------------------------------------- token window
     local function openTokenWindow(afterSave)
         local win = makeWindow("HBModToken", 340, 190, 0, 0, "GitHub token")
 
@@ -766,7 +756,6 @@ local function moderationAddon()
         end)
     end
 
-    ---------------------------------------------------------------- candidates + action window
     local function candidates()
         local list, seenIds = {}, {}
 
@@ -774,7 +763,7 @@ local function moderationAddon()
         if type(presence) == "table" then
             for userId, info in pairs(presence) do
                 if userId ~= me.UserId and userId ~= OWNER_ID and type(info) == "table"
-                    and os.clock() - (info.lastSeen or 0) <= 25 then
+                    and os.clock() - (info.time or info.lastSeen or 0) <= 25 then
                     seenIds[userId] = true
                     table.insert(list, {
                         userId = userId,
@@ -995,7 +984,6 @@ local function moderationAddon()
         end
     end
 
-    ---------------------------------------------------------------- history
     local function statusOf(e)
         if e.revokedAt then return "removed" end
         if isActive(e) then return "active" end
@@ -1136,7 +1124,6 @@ local function moderationAddon()
         end)
     end
 
-    ---------------------------------------------------------------- menu + BAN button
     local function openMenu()
         local win = makeWindow("HBModMenu", 220, 190, 0, 0, "Moderation")
         local banB = button(win, "BAN", UDim2.new(1, -24, 0, 36), UDim2.new(0, 12, 0, 38), RED, 15)
@@ -1171,7 +1158,9 @@ local function moderationAddon()
     end)
 end
 
-
+-- ================================================================
+-- START ORIGINAL CHAT
+-- ================================================================
 local fn, err = loadstring(patched)
 if not fn then
     note("PATCH COMPILE ERROR, running original: " .. tostring(err))
@@ -1189,15 +1178,20 @@ end
 note("3/4 original started")
 
 task.wait(1)
+
+-- ================================================================
+-- EXECUTS + SETTINGS ADDON (исправлен: info.time, плитка игроков)
+-- ================================================================
 local ok3, err3 = pcall(function()
     local WHITE = Color3.fromRGB(255, 255, 255)
     local PURPLE = Color3.fromRGB(35, 15, 55)
     local DARK = Color3.fromRGB(25, 10, 40)
     local GRAY = Color3.fromRGB(190, 190, 190)
     local GREEN = Color3.fromRGB(40, 120, 70)
+    local BTN = Color3.fromRGB(45, 18, 65)
     local SCALE = 0.8
     local HIDDEN_USER_ID = 2753712408
-    local PRESENCE_EXPIRE = 25
+    local PRESENCE_EXPIRE = 40
     local WIN_W = 380
     local LIST_W = 320
 
@@ -1232,37 +1226,41 @@ local ok3, err3 = pcall(function()
     end
     assert(frame, "main frame not found")
 
-    local friendsPanel
+    -- находим friendsPanel (Executs) и settingsPanel
+    local friendsPanel, settingsPanel
     for _, c in ipairs(frame:GetChildren()) do
         if c:IsA("ScrollingFrame") then
             for _, d in ipairs(c:GetChildren()) do
-                if d:IsA("TextLabel") and d.Text == "Online with script:" then
-                    friendsPanel = c
+                if d:IsA("TextLabel") then
+                    if d.Text:find("Online with script") then
+                        friendsPanel = c
+                    elseif d.Text == "Settings" then
+                        settingsPanel = c
+                    end
                 end
             end
         end
     end
     assert(friendsPanel, "Executs panel not found")
+    assert(settingsPanel, "Settings panel not found")
 
-    local topGap = friendsPanel:FindFirstChild("HBPlayerGap")
-    if not topGap then
-        topGap = mk("Frame", {
-            Name = "HBPlayerGap",
-            Size = UDim2.new(1, 0, 0, 22),
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            LayoutOrder = 0,
-        }, friendsPanel)
-    end
-    for _, d in ipairs(friendsPanel:GetChildren()) do
-        if d:IsA("TextLabel") and d.Text == "Online with script:" then
-            d.LayoutOrder = -1
+    -- === диагностика presence ===
+    task.spawn(function()
+        task.wait(3)
+        local p = ((getgenv and getgenv()) or _G).HBFE_presence
+        if type(p) ~= "table" then
+            note("PRESENCE NIL — патч не сработал, Executs/Settings будут пусты")
+        else
+            local n = 0
+            for _ in pairs(p) do n = n + 1 end
+            note("presence OK, записей: " .. n)
         end
-    end
+    end)
 
     local listWin, listScroll, detailWin
     local lastSig = ""
     local thumbCache = {}
+    local lastGridSig = ""
 
     local function setClip(text)
         local f = setclipboard or toclipboard or set_clipboard
@@ -1311,14 +1309,16 @@ local ok3, err3 = pcall(function()
         note("Join failed: " .. tostring(message or result))
     end)
 
+    -- ИСПРАВЛЕНО: info.time вместо info.lastSeen
     local function onlineEntries()
-        local presence = G.HBFE_presence
+        local presence = ((getgenv and getgenv()) or _G).HBFE_presence
         local now = os.clock()
         local list = {}
         if type(presence) == "table" then
             for userId, info in pairs(presence) do
                 if userId ~= me.UserId and userId ~= HIDDEN_USER_ID
-                    and type(info) == "table" and now - (info.lastSeen or 0) <= PRESENCE_EXPIRE then
+                    and type(info) == "table"
+                    and now - (info.time or info.lastSeen or 0) <= PRESENCE_EXPIRE then
                     table.insert(list, {userId = userId, info = info})
                 end
             end
@@ -1491,27 +1491,6 @@ local ok3, err3 = pcall(function()
         end)
     end
 
-    local function onlineEntries()
-        local presence = G.HBFE_presence
-        local now = os.clock()
-        local list = {}
-        if type(presence) == "table" then
-            for userId, info in pairs(presence) do
-                if userId ~= me.UserId and userId ~= HIDDEN_USER_ID
-                    and type(info) == "table" and now - (info.lastSeen or 0) <= PRESENCE_EXPIRE then
-                    table.insert(list, {userId = userId, info = info})
-                end
-            end
-        end
-        table.sort(list, function(a, b)
-            local as = tostring(a.info.placeId or "") .. tostring(a.info.jobId or "")
-            local bs = tostring(b.info.placeId or "") .. tostring(b.info.jobId or "")
-            if as ~= bs then return as < bs end
-            return tostring(a.info.name or ""):lower() < tostring(b.info.name or ""):lower()
-        end)
-        return list
-    end
-
     local function refreshList(force)
         if not listScroll then return end
         local list = onlineEntries()
@@ -1586,48 +1565,6 @@ local ok3, err3 = pcall(function()
         end
     end
 
-    local function makeWindow(name, w, h, posY, titleText, onClose)
-        local win = mk("Frame", {
-            Name = name,
-            Size = UDim2.new(0, w, 0, h),
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.new(0.5, 0, posY, 0),
-            BackgroundColor3 = PURPLE,
-            BackgroundTransparency = 0.05,
-            BorderSizePixel = 0,
-            Active = true,
-            Draggable = true,
-            ZIndex = (name == "SidDetail") and 60 or 50,
-        }, screenGui)
-        addStroke(win)
-        mk("UIScale", {Scale = SCALE}, win)
-        mk("TextLabel", {
-            Size = UDim2.new(1, -44, 0, 24),
-            Position = UDim2.new(0, 10, 0, 4),
-            BackgroundTransparency = 1,
-            Text = titleText,
-            TextColor3 = WHITE,
-            Font = Enum.Font.GothamBold,
-            TextSize = 14,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            ZIndex = 61,
-        }, win)
-        local x = mk("TextButton", {
-            Size = UDim2.new(0, 24, 0, 18),
-            Position = UDim2.new(1, -30, 0, 7),
-            BackgroundColor3 = PURPLE,
-            BorderSizePixel = 0,
-            Text = "X",
-            TextColor3 = WHITE,
-            Font = Enum.Font.GothamBold,
-            TextSize = 12,
-            ZIndex = 61,
-        }, win)
-        addStroke(x)
-        x.Activated:Connect(onClose)
-        return win
-    end
-
     local function openList()
         closeList()
         listWin = makeWindow("PlayersUsing", LIST_W, 220, 0.28, "Players Using", closeList)
@@ -1647,6 +1584,146 @@ local ok3, err3 = pcall(function()
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, listScroll)
         refreshList(true)
+    end
+
+    -- ============ SETTINGS: плитка игроков ============
+    local settingsGrid
+    do
+        local holder = mk("Frame", {
+            Name = "HBPlayersHolder",
+            Size = UDim2.new(1, -10, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+            LayoutOrder = 50,
+            ZIndex = 9,
+        }, settingsPanel)
+        mk("UIListLayout", {
+            Padding = UDim.new(0, 6),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            FillDirection = Enum.FillDirection.Horizontal,
+            HorizontalAlignment = Enum.HorizontalAlignment.Left,
+        }, holder)
+
+        local titleLbl = mk("TextLabel", {
+            Size = UDim2.new(1, -10, 0, 18),
+            BackgroundTransparency = 1,
+            Text = "Players with script:",
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            LayoutOrder = 49,
+            ZIndex = 9,
+        }, settingsPanel)
+
+        settingsGrid = holder
+    end
+
+    local function rebuildPlayersGrid(force)
+        if not settingsGrid or not settingsGrid.Parent then return end
+
+        local list = onlineEntries()
+        local parts = {}
+        for _, e in ipairs(list) do
+            table.insert(parts, tostring(e.userId) .. ":" .. tostring(e.info.name))
+        end
+        local sig = table.concat(parts, "|")
+        if sig == lastGridSig and not force then return end
+        lastGridSig = sig
+
+        for _, c in ipairs(settingsGrid:GetChildren()) do
+            if c:IsA("Frame") then c:Destroy() end
+        end
+
+        for i, e in ipairs(list) do
+            local info = e.info
+            local uid = e.userId
+            local card = mk("Frame", {
+                Size = UDim2.new(0, 110, 0, 150),
+                BackgroundColor3 = DARK,
+                BorderSizePixel = 0,
+                LayoutOrder = i,
+                ZIndex = 10,
+            }, settingsGrid)
+            addStroke(card)
+
+            local av = mk("ImageLabel", {
+                Size = UDim2.new(0, 64, 0, 64),
+                Position = UDim2.new(0.5, -32, 0, 4),
+                BackgroundColor3 = BTN,
+                BorderSizePixel = 0,
+                ScaleType = Enum.ScaleType.Fit,
+                Image = "",
+                ZIndex = 11,
+            }, card)
+            addStroke(av)
+            task.spawn(function()
+                local img = thumbCache[uid]
+                if not img then
+                    local okT, res = pcall(function()
+                        return Players:GetUserThumbnailAsync(uid, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+                    end)
+                    if okT then img = res; thumbCache[uid] = res end
+                end
+                if img and av.Parent then av.Image = img end
+            end)
+
+            mk("TextLabel", {
+                Size = UDim2.new(1, -8, 0, 16),
+                Position = UDim2.new(0, 4, 0, 72),
+                BackgroundTransparency = 1,
+                Text = tostring(info.displayName or info.name or "?"),
+                TextColor3 = WHITE,
+                Font = Enum.Font.GothamBold,
+                TextSize = 12,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 11,
+            }, card)
+
+            mk("TextLabel", {
+                Size = UDim2.new(1, -8, 0, 14),
+                Position = UDim2.new(0, 4, 0, 90),
+                BackgroundTransparency = 1,
+                Text = "@" .. tostring(info.name or "?"),
+                TextColor3 = GRAY,
+                Font = Enum.Font.Gotham,
+                TextSize = 10,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 11,
+            }, card)
+
+            -- account: User ID
+            mk("TextLabel", {
+                Size = UDim2.new(1, -8, 0, 12),
+                Position = UDim2.new(0, 4, 0, 106),
+                BackgroundTransparency = 1,
+                Text = "account: " .. tostring(uid),
+                TextColor3 = Color3.fromRGB(150, 150, 170),
+                Font = Enum.Font.Code,
+                TextSize = 9,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 11,
+            }, card)
+
+            -- day: дата последнего presence
+            mk("TextLabel", {
+                Size = UDim2.new(1, -8, 0, 12),
+                Position = UDim2.new(0, 4, 0, 120),
+                BackgroundTransparency = 1,
+                Text = "day: " .. os.date("%Y-%m-%d", os.time()),
+                TextColor3 = Color3.fromRGB(150, 150, 170),
+                Font = Enum.Font.Code,
+                TextSize = 9,
+                ZIndex = 11,
+            }, card)
+
+            card.Active = true
+            card.InputBegan:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                    openDetail(uid, info)
+                end
+            end)
+        end
     end
 
     local viewBtn = mk("TextButton", {
@@ -1682,13 +1759,16 @@ local ok3, err3 = pcall(function()
     task.spawn(function()
         while screenGui.Parent do
             refreshList(false)
+            if settingsPanel.Visible then
+                rebuildPlayersGrid(false)
+            end
             task.wait(2)
         end
     end)
 end)
 
 if ok3 then
-    note("4/4 ready: Executs > View Id players")
+    note("4/4 ready: Executs + Settings")
 else
     note("ADDON ERROR: " .. tostring(err3))
 end
