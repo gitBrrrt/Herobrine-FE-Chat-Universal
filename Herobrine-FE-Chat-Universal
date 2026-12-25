@@ -35,7 +35,7 @@ do
             .. "\npcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_presence = presence end)"
             .. src:sub(e + 1)
     else
-        note("PATCH FAIL: presence anchor missing — Executs/Settings will be empty")
+        note("PATCH FAIL: presence anchor missing")
     end
 end
 
@@ -48,7 +48,6 @@ local function patchOnce(text, anchor, build, label)
     return text
 end
 
--- moderation hooks
 patched = patchOnce(patched, "local seenCount = 0", function(a)
     return "pcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_publish = publish end)\n" .. a
 end, "publish export")
@@ -81,12 +80,10 @@ patched = patchOnce(patched, "local function sendMessage()", function(a)
 ]==]
 end, "send guard")
 
--- FIX: не менять размер GUI при открытии меню (≡)
 patched = patchOnce(patched, "frame.Size = UDim2.new(0, 280, 0, inputY + 111)", function(a)
     return "-- FIX: размер GUI не меняется при открытии меню"
 end, "menu size lock")
 
--- FIX: прокрутка в Service / Executs / Settings
 patched = patchOnce(patched, "p.ScrollBarThickness = 3", function(a)
     return [[p.ScrollBarThickness = 6
     p.ScrollingEnabled = true
@@ -95,17 +92,14 @@ patched = patchOnce(patched, "p.ScrollBarThickness = 3", function(a)
     p.AutomaticCanvasSize = Enum.AutomaticSize.Y]]
 end, "panel scroll")
 
--- FIX: тост меньше
 patched = patchOnce(patched, "toast.Size = UDim2.new(0, 260, 0, 42)", function(a)
     return "toast.Size = UDim2.new(0, 200, 0, 32)"
 end, "toast size")
 
--- FIX: тост ближе к правому верхнему углу
 patched = patchOnce(patched, "toast.Position = UDim2.new(1, -280, 0, 18)", function(a)
     return "toast.Position = UDim2.new(1, -212, 0, 14)"
 end, "toast position")
 
--- FIX: обводка на окно, а не на текст
 patched = patchOnce(patched, "toastStroke.Parent = toast", function(a)
     return [[toastStroke.Parent = toast
     toastStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -113,7 +107,7 @@ patched = patchOnce(patched, "toastStroke.Parent = toast", function(a)
 end, "toast stroke on frame")
 
 -- ================================================================
--- MODERATION ADDON (ban / mute / history)
+-- MODERATION ADDON
 -- ================================================================
 local function moderationAddon()
     local Players = game:GetService("Players")
@@ -691,7 +685,7 @@ local function moderationAddon()
             return HttpService:JSONDecode(content)
         end)
         if not okp or type(parsed) ~= "table" or type(parsed.entries) ~= "table" then
-            return nil, nil, FILE .. " is not valid (not overwritten)"
+            return nil, nil, FILE .. " is not valid"
         end
         return parsed.entries, data.sha, nil, tonumber(parsed.rev) or 0
     end
@@ -709,7 +703,7 @@ local function moderationAddon()
         if code == 200 or code == 201 then return true end
         if code == 409 or code == 422 then return false, "conflict" end
         if code == 401 or code == 403 or code == 404 then
-            return false, "no write access (HTTP " .. code .. "): check the token"
+            return false, "no write access (HTTP " .. code .. ")"
         end
         return false, "HTTP " .. code
     end
@@ -1170,10 +1164,11 @@ local function moderationAddon()
         histB.Activated:Connect(function() openHistory() end)
     end
 
+    -- FIX: BAN слева от трёх полосок (≡)
     local modButton = mk("TextButton", {
         Name = "HBModButton",
-        Size = UDim2.new(0, 40, 0, 22),
-        Position = UDim2.new(1, 4, 0, 44),
+        Size = UDim2.new(0, 40, 0, 20),
+        Position = UDim2.new(1, -150, 0, 4),
         BackgroundColor3 = PURPLE,
         BorderSizePixel = 0,
         Text = "BAN",
@@ -1260,6 +1255,16 @@ local ok3, err3 = pcall(function()
         end
     end
     assert(frame, "main frame not found")
+
+    -- FIX 1: GUI не меняет размер
+    do
+        local baseSize = frame.Size
+        frame:GetPropertyChangedSignal("Size"):Connect(function()
+            if frame.Size ~= baseSize then
+                frame.Size = baseSize
+            end
+        end)
+    end
 
     local friendsPanel, settingsPanel
     for _, c in ipairs(frame:GetChildren()) do
@@ -1649,7 +1654,7 @@ local ok3, err3 = pcall(function()
             Padding = UDim.new(0, 6),
             SortOrder = Enum.SortOrder.LayoutOrder,
             FillDirection = Enum.FillDirection.Vertical,
-            HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            HorizontalAlignment = Enum.HorizontalAlignment.Left,
         }, holder)
 
         mk("TextLabel", {
@@ -1687,7 +1692,7 @@ local ok3, err3 = pcall(function()
             local info = e.info
             local uid = e.userId
             local card = mk("Frame", {
-                Size = UDim2.new(0, 230, 0, 150),
+                Size = UDim2.new(0, 120, 0, 190),
                 BackgroundColor3 = DARK,
                 BorderSizePixel = 0,
                 LayoutOrder = i,
@@ -1697,7 +1702,7 @@ local ok3, err3 = pcall(function()
 
             local av = mk("ImageLabel", {
                 Size = UDim2.new(0, 64, 0, 64),
-                Position = UDim2.new(0, 8, 0, 8),
+                Position = UDim2.new(0.5, -32, 0, 8),
                 BackgroundColor3 = BTN,
                 BorderSizePixel = 0,
                 ScaleType = Enum.ScaleType.Fit,
@@ -1717,91 +1722,78 @@ local ok3, err3 = pcall(function()
             end)
 
             mk("TextLabel", {
-                Size = UDim2.new(1, -84, 0, 16),
-                Position = UDim2.new(0, 78, 0, 8),
+                Size = UDim2.new(1, -8, 0, 18),
+                Position = UDim2.new(0, 4, 0, 78),
                 BackgroundTransparency = 1,
                 Text = tostring(info.displayName or info.name or "?"),
                 TextColor3 = WHITE,
                 Font = Enum.Font.GothamBold,
-                TextSize = 13,
+                TextSize = 14,
                 TextTruncate = Enum.TextTruncate.AtEnd,
-                TextXAlignment = Enum.TextXAlignment.Left,
+                TextXAlignment = Enum.TextXAlignment.Center,
                 ZIndex = 11,
             }, card)
 
             mk("TextLabel", {
-                Size = UDim2.new(1, -84, 0, 14),
-                Position = UDim2.new(0, 78, 0, 26),
+                Size = UDim2.new(1, -8, 0, 16),
+                Position = UDim2.new(0, 4, 0, 98),
                 BackgroundTransparency = 1,
                 Text = "@" .. tostring(info.name or "?"),
                 TextColor3 = GRAY,
                 Font = Enum.Font.Gotham,
-                TextSize = 11,
+                TextSize = 12,
                 TextTruncate = Enum.TextTruncate.AtEnd,
-                TextXAlignment = Enum.TextXAlignment.Left,
+                TextXAlignment = Enum.TextXAlignment.Center,
                 ZIndex = 11,
             }, card)
 
             mk("TextLabel", {
-                Size = UDim2.new(1, -84, 0, 14),
-                Position = UDim2.new(0, 78, 0, 44),
+                Size = UDim2.new(1, -8, 0, 16),
+                Position = UDim2.new(0, 4, 0, 116),
                 BackgroundTransparency = 1,
                 Text = "account: " .. tostring(uid),
                 TextColor3 = Color3.fromRGB(150, 150, 170),
                 Font = Enum.Font.Code,
-                TextSize = 10,
+                TextSize = 11,
                 TextTruncate = Enum.TextTruncate.AtEnd,
-                TextXAlignment = Enum.TextXAlignment.Left,
+                TextXAlignment = Enum.TextXAlignment.Center,
                 ZIndex = 11,
             }, card)
 
             mk("TextLabel", {
-                Size = UDim2.new(1, -84, 0, 14),
-                Position = UDim2.new(0, 78, 0, 60),
+                Size = UDim2.new(1, -8, 0, 16),
+                Position = UDim2.new(0, 4, 0, 134),
                 BackgroundTransparency = 1,
                 Text = "day: " .. os.date("%Y-%m-%d", os.time()),
                 TextColor3 = Color3.fromRGB(150, 150, 170),
                 Font = Enum.Font.Code,
-                TextSize = 10,
-                TextXAlignment = Enum.TextXAlignment.Left,
+                TextSize = 11,
+                TextXAlignment = Enum.TextXAlignment.Center,
                 ZIndex = 11,
             }, card)
 
             mk("TextLabel", {
-                Size = UDim2.new(1, -16, 0, 14),
-                Position = UDim2.new(0, 8, 0, 80),
+                Size = UDim2.new(1, -8, 0, 14),
+                Position = UDim2.new(0, 4, 0, 152),
                 BackgroundTransparency = 1,
                 Text = "game: " .. tostring(info.gameName or "?"),
-                TextColor3 = Color3.fromRGB(150, 150, 170),
+                TextColor3 = Color3.fromRGB(130, 130, 150),
                 Font = Enum.Font.Code,
-                TextSize = 10,
+                TextSize = 9,
                 TextTruncate = Enum.TextTruncate.AtEnd,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                ZIndex = 11,
-            }, card)
-
-            mk("TextLabel", {
-                Size = UDim2.new(1, -16, 0, 14),
-                Position = UDim2.new(0, 8, 0, 96),
-                BackgroundTransparency = 1,
-                Text = "server: " .. tostring(info.jobId or "?"):sub(1, 32),
-                TextColor3 = Color3.fromRGB(150, 150, 170),
-                Font = Enum.Font.Code,
-                TextSize = 10,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                TextXAlignment = Enum.TextXAlignment.Left,
+                TextXAlignment = Enum.TextXAlignment.Center,
                 ZIndex = 11,
             }, card)
 
             local joinBtn = mk("TextButton", {
-                Size = UDim2.new(0, 100, 0, 26),
-                Position = UDim2.new(0, 8, 1, -32),
+                Size = UDim2.new(0, 52, 0, 22),
+                Position = UDim2.new(0, 6, 1, -28),
                 BackgroundColor3 = Color3.fromRGB(40, 80, 160),
                 BorderSizePixel = 0,
                 Text = "Join",
                 TextColor3 = WHITE,
                 Font = Enum.Font.GothamBold,
-                TextSize = 12,
+                TextSize = 11,
                 ZIndex = 11,
             }, card)
             addStroke(joinBtn)
@@ -1810,14 +1802,14 @@ local ok3, err3 = pcall(function()
             end)
 
             local detailBtn = mk("TextButton", {
-                Size = UDim2.new(0, 100, 0, 26),
-                Position = UDim2.new(1, -108, 1, -32),
+                Size = UDim2.new(0, 52, 0, 22),
+                Position = UDim2.new(1, -58, 1, -28),
                 BackgroundColor3 = BTN,
                 BorderSizePixel = 0,
-                Text = "Details",
+                Text = "Info",
                 TextColor3 = WHITE,
                 Font = Enum.Font.GothamBold,
-                TextSize = 12,
+                TextSize = 11,
                 ZIndex = 11,
             }, card)
             addStroke(detailBtn)
@@ -1827,20 +1819,20 @@ local ok3, err3 = pcall(function()
         end
     end
 
-    -- FIX: кнопка поднята наверх
+    -- FIX 2: View Id players — внутри friendsPanel, под заголовком
     local viewBtn = mk("TextButton", {
         Name = "ViewIdPlayers",
-        Size = UDim2.new(0, 94, 0, 16),
-        Position = UDim2.new(1, -108, 0, 8),
+        Size = UDim2.new(1, -10, 0, 18),
         BackgroundColor3 = PURPLE,
         BorderSizePixel = 0,
         Text = "View Id players",
         TextColor3 = WHITE,
         Font = Enum.Font.GothamBold,
         TextSize = 10,
-        ZIndex = 8,
-        Visible = friendsPanel.Visible,
-    }, frame)
+        LayoutOrder = 1,
+        ZIndex = 9,
+        Visible = true,
+    }, friendsPanel)
     addStroke(viewBtn)
 
     local function syncBtns()
@@ -1857,6 +1849,29 @@ local ok3, err3 = pcall(function()
     viewBtn.Activated:Connect(function()
         if listWin then closeList() else openList() end
     end)
+
+    -- FIX 3: цвет кнопок меняется, текст и обводка — белые
+    do
+        local function recolorButtons(c)
+            for _, obj in ipairs(frame:GetDescendants()) do
+                if obj:IsA("TextButton") then
+                    if obj.Name ~= "HBModButton" and obj.Name ~= "ViewIdPlayers" then
+                        obj.BackgroundColor3 = c
+                    end
+                    obj.TextColor3 = WHITE
+                elseif obj:IsA("TextBox") then
+                    obj.TextColor3 = WHITE
+                end
+                if obj:IsA("UIStroke") then
+                    obj.Color = WHITE
+                end
+            end
+        end
+
+        frame:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+            recolorButtons(frame.BackgroundColor3)
+        end)
+    end
 
     task.spawn(function()
         while screenGui.Parent do
