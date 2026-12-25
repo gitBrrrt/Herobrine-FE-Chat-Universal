@@ -56,7 +56,7 @@ patched = patchOnce(patched, "local sender = Players:GetPlayerByUserId(data.u)",
     return [==[do
         local g = (getgenv and getgenv()) or _G
         if data.t == "banupdate" then
-            if g.HBFE_mod_refresh then pcall(g.HBFE_mod_refresh) end
+            if g.HBFE_mod_refresh then pcall(g.HBFE_mod_refresh, data.rv) end
             return
         end
         if g.HBFE_mod_drop then
@@ -100,7 +100,7 @@ local function moderationAddon()
     local BRANCH = "main"
     local FILE = "bans.json"                           -- the ban list lives in this file of the repo
     local TOKEN_FILE = "HBFE_admin_token.txt"          -- GitHub token is stored ONLY on your device
-    local POLL_EVERY = 90                              -- seconds between ban list refreshes
+    local POLL_EVERY = 20                              -- seconds between ban list refreshes
     local MAX_REASON = 120
     -- ====================================================
 
@@ -232,6 +232,7 @@ local function moderationAddon()
     local bans = {}
     local historyRebuild = nil
     local lastFetch = 0
+    local knownRev = 0
     local applySelfState
 
     local function isActive(e)
@@ -280,7 +281,8 @@ local function moderationAddon()
         return nil
     end
 
-    local function fetchBans()
+    -- minRev: when given, a response older than this revision is treated as stale
+    local function fetchBans(minRev)
         lastFetch = os.clock()
         local body = httpGet(RAW_URL .. "?cb=" .. tostring(os.time()) .. tostring(math.random(1000, 9999)))
         if not body then return false end
@@ -290,6 +292,10 @@ local function moderationAddon()
         end)
         if not ok or type(data) ~= "table" or type(data.entries) ~= "table" then return false end
 
+        local rev = tonumber(data.rev) or 0
+        if minRev and rev < minRev then return false, "stale" end
+
+        knownRev = rev
         bans = data.entries
         applySelfState()
         if historyRebuild then pcall(historyRebuild) end
@@ -443,9 +449,26 @@ local function moderationAddon()
         return (b or m) and true or false
     end
 
-    G.HBFE_mod_refresh = function()
-        if os.clock() - lastFetch < 8 then return end
-        task.spawn(fetchBans)
+    local pendingRev = 0
+    local refreshing = false
+
+    G.HBFE_mod_refresh = function(rev)
+        rev = tonumber(rev) or 0
+        if rev > pendingRev then pendingRev = rev end
+        if rev > 0 and knownRev >= rev then return end
+        if refreshing then return end
+        refreshing = true
+
+        task.spawn(function()
+            local waits = {0, 1, 2, 2, 3, 4, 6, 7}
+            for _, w in ipairs(waits) do
+                if w > 0 then task.wait(w) end
+                if not screenGui.Parent then break end
+                local ok = fetchBans(pendingRev > 0 and pendingRev or nil)
+                if ok then break end
+            end
+            refreshing = false
+        end)
     end
 
     task.spawn(function()
@@ -624,11 +647,11 @@ local function moderationAddon()
         return res, tonumber(res.StatusCode) or 0
     end
 
-    -- returns entries, sha, errorMessage
+    -- returns entries, sha, errorMessage, rev
     local function readRemote()
         local res, code = ghRequest("GET")
         if not res then return nil, nil, code end
-        if code == 404 then return {}, nil, nil end
+        if code == 404 then return {}, nil, nil, 0 end
         if code == 401 or code == 403 then return nil, nil, "token rejected (HTTP " .. code .. ")" end
         if code ~= 200 then return nil, nil, "HTTP " .. code end
 
@@ -638,7 +661,7 @@ local function moderationAddon()
         if not ok or type(data) ~= "table" then return nil, nil, "bad response" end
 
         local content = b64dec(tostring(data.content or ""))
-        if content:match("^%s*$") then return {}, data.sha, nil end
+        if content:match("^%s*$") then return {}, data.sha, nil, 0 end
 
         local okp, parsed = pcall(function()
             return HttpService:JSONDecode(content)
@@ -646,14 +669,14 @@ local function moderationAddon()
         if not okp or type(parsed) ~= "table" or type(parsed.entries) ~= "table" then
             return nil, nil, FILE .. " is not valid (not overwritten)"
         end
-        return parsed.entries, data.sha, nil
+        return parsed.entries, data.sha, nil, tonumber(parsed.rev) or 0
     end
 
     -- returns ok, errorMessage ("conflict" = somebody changed the file meanwhile)
-    local function writeRemote(entries, sha, message)
+    local function writeRemote(entries, sha, message, rev)
         local payload = {
             message = message,
-            content = b64enc(HttpService:JSONEncode({entries = entries})),
+            content = b64enc(HttpService:JSONEncode({rev = rev, entries = entries})),
             branch = BRANCH,
         }
         if sha then payload.sha = sha end
@@ -668,21 +691,31 @@ local function moderationAddon()
         return false, "HTTP " .. code
     end
 
+    -- tell everybody to reload the list (sent 3 times so nobody misses it)
+    local function announce(rev)
+        if not G.HBFE_publish then return end
+        for _, d in ipairs({0, 3, 8}) do
+            task.delay(d, function()
+                pcall(G.HBFE_publish, {t = "banupdate", rv = rev}, "hbfe-global")
+            end)
+        end
+    end
+
     local function modifyRemote(mutator, message)
         for _ = 1, 3 do
-            local entries, sha, err = readRemote()
+            local entries, sha, err, rev = readRemote()
             if not entries then return false, err end
 
             mutator(entries)
 
-            local ok, werr = writeRemote(entries, sha, message)
+            local newRev = (rev or 0) + 1
+            local ok, werr = writeRemote(entries, sha, message, newRev)
             if ok then
                 bans = entries
+                knownRev = newRev
                 applySelfState()
                 if historyRebuild then pcall(historyRebuild) end
-                if G.HBFE_publish then
-                    pcall(G.HBFE_publish, {t = "banupdate"}, "hbfe-global")
-                end
+                announce(newRev)
                 return true
             end
             if werr ~= "conflict" then return false, werr end
