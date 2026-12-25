@@ -127,6 +127,30 @@ patched = patchOnce(patched, "toastStroke.Parent = toast", function(a)
     toastStroke.Thickness = 1.6]]
 end, "toast stroke on frame")
 
+patched = patchOnce(patched, "local panelH = open and 236 or 128", function(a)
+    return "local panelH = 128"
+end, "menu height")
+
+patched = patchOnce(patched, "avatarImage.AnchorPoint = Vector2.new(0.5, 0)", function(a)
+    return "avatarImage.AnchorPoint = Vector2.new(0, 0)"
+end, "avatar anchor")
+
+patched = patchOnce(patched, "avatarImage.Position = UDim2.new(0.5, 0, 0, 4)", function(a)
+    return "avatarImage.Position = UDim2.new(0, 4, 0, 4)"
+end, "avatar left")
+
+patched = patchOnce(patched, "l.TextXAlignment = Enum.TextXAlignment.Center", function(a)
+    return "l.TextXAlignment = Enum.TextXAlignment.Left"
+end, "info left")
+
+patched = patchOnce(patched, "title.Size = UDim2.new(1, -145, 0, 26)", function(a)
+    return "title.Size = UDim2.new(1, -170, 0, 26)"
+end, "title width")
+
+patched = patchOnce(patched, "title.TextSize = 13", function(a)
+    return "title.TextSize = 11"
+end, "title text")
+
 -- ================================================================
 -- MODERATION ADDON
 -- ================================================================
@@ -989,6 +1013,7 @@ local function moderationAddon()
 
     local function openPlayerList(kind)
         local isBan = kind == "ban"
+        closeWin("HBModMenu")
         local win = makeWindow("HBModList", 300, 270, -40, -10, (isBan and "BAN" or "MUTE") .. " - choose player")
 
         local scroll = mk("ScrollingFrame", {
@@ -1016,8 +1041,7 @@ local function moderationAddon()
                 BackgroundColor3 = PURPLE,
                 BackgroundTransparency = c.script and 0.2 or 0.55,
                 BorderSizePixel = 0,
-                Text = c.displayName .. (c.script and "" or "   (no script)"),
-                TextColor3 = c.script and WHITE or GRAY,
+                Text = "",
                 Font = Enum.Font.GothamBold,
                 TextSize = 13,
                 TextXAlignment = Enum.TextXAlignment.Left,
@@ -1025,7 +1049,15 @@ local function moderationAddon()
                 LayoutOrder = i,
             }, scroll)
             addStroke(row)
-            mk("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 6)}, row)
+            -- ник отдельной надписью поверх кнопки
+            local nick = c.displayName ~= "" and c.displayName or c.name
+            label(row, nick .. "  (@" .. c.name .. ")" .. (c.script and "" or "  no script"),
+                UDim2.new(1, -14, 1, 0), UDim2.new(0, 8, 0, 0), {
+                    TextColor3 = WHITE,
+                    Font = Enum.Font.GothamBold,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    ZIndex = 70,
+                })
             row.Activated:Connect(function()
                 openAction(kind, c)
             end)
@@ -1188,8 +1220,8 @@ local function moderationAddon()
     -- FIX: BAN правее ≡ (под строкой X/-/≡)
     local modButton = mk("TextButton", {
         Name = "HBModButton",
-        Size = UDim2.new(0, 40, 0, 20),
-        Position = UDim2.new(1, -48, 0, 28),
+        Size = UDim2.new(0, 34, 0, 20),
+        Position = UDim2.new(1, -156, 0, 4), -- слева от ≡
         BackgroundColor3 = PURPLE,
         BorderSizePixel = 0,
         Text = "BAN",
