@@ -3,7 +3,7 @@ local StarterGui = game:GetService("StarterGui")
 local TeleportService = game:GetService("TeleportService")
 
 local function note(t)
-
+    -- with console (F9)--
     warn("[HB Loader] " .. tostring(t))
 end
 
@@ -557,6 +557,43 @@ end, "their line")
 patched = patchOnce(patched, [==[showToast(name .. ": " .. msg)]==], function()
     return [==[showToast(((type(data.d) == "string" and data.d ~= "") and data.d or name) .. ": " .. msg)]==]
 end, "toast name")
+
+-- ============ предупреждение об открытом чате ============
+patched = patchOnce(patched, 'addLine(currentChannel(), "[" .. os.date', function(a)
+    return "pcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_hideNotice(currentChannel()) end)\n    " .. a
+end, "hide notice")
+
+patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
+    return [==[;(function()
+    local g = (getgenv and getgenv()) or _G
+    local notices = {}
+    for _, channel in ipairs({"global", "local"}) do
+        local l = Instance.new("TextLabel")
+        l.Name = "HBNotice"
+        l.Size = UDim2.new(1, -10, 0, 0)
+        l.AutomaticSize = Enum.AutomaticSize.Y
+        l.BackgroundTransparency = 1
+        l.Text = "Be careful—this is an open chat; do not share your passwords with anyone.\n\nЭтот чат был создан для общения. Чат открытый, лучше не пишите пароли в чат."
+        l.TextColor3 = Color3.fromRGB(255, 200, 90)
+        l.Font = Enum.Font.GothamBold
+        l.TextSize = 12
+        l.TextWrapped = true
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.LayoutOrder = -1 -- всегда сверху
+        l.Parent = logs[channel]
+        notices[channel] = l
+    end
+
+    -- убираем после первого своего сообщения в этом чате
+    g.HBFE_hideNotice = function(channel)
+        if notices[channel] then
+            notices[channel]:Destroy()
+            notices[channel] = nil
+        end
+    end
+end)()
+]==] .. a
+end, "open chat notice")
 
 -- ================================================================
 -- MODERATION ADDON
