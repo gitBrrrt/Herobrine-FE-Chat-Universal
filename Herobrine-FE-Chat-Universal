@@ -3,7 +3,7 @@ local StarterGui = game:GetService("StarterGui")
 local TeleportService = game:GetService("TeleportService")
 
 local function note(t)
-    -- console product (F9)
+    -- без всплывающих окон: сообщения идут только в консоль (F9)
     warn("[HB Loader] " .. tostring(t))
 end
 
@@ -82,7 +82,7 @@ patched = patchOnce(patched, "local function sendMessage()", function(a)
 end, "send guard")
 
 
--- fixed zone
+-- FIX: фиксируем позицию поля ввода и кнопок внизу
 patched = patchOnce(patched, "inputBox.Position = UDim2.new(0, 7, 0, inputY)", function(a)
     return "inputBox.Position = UDim2.new(0, 7, 0, 164)"
 end, "input pos lock")
@@ -279,7 +279,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
     frame:GetPropertyChangedSignal("BackgroundColor3"):Connect(paintToast)
 
     local function notifyMode()
-        -- wait a code 
+        -- ждём, пока старый обработчик переключит режим
         task.defer(function()
             paintToast()
             showToast(isGlobal and "You switched to the global servers" or "You switched to this server")
@@ -306,7 +306,8 @@ patched = patchOnce(patched, "if #text > MAX_LEN then text = text:sub(1, MAX_LEN
 ]==]
 end, "anti spam")
 
--- ============ скрыть сервер + сохранение настроек ============
+-- ============ скрыть мой сервер + сохранение настроек ============
+-- настройки читаем до первой отправки присутствия
 patched = patchOnce(patched, "local function publishPresence()", function(a)
     return [==[pcall(function()
     local saved = HttpService:JSONDecode(readfile("hbfe_settings.json"))
@@ -337,8 +338,8 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
     local hideBtn = rainbowBtn:Clone()
     hideBtn.Name = "HBHideServer"
     hideBtn.LayoutOrder = 10
-    descTitle.LayoutOrder = 13
-    descText.LayoutOrder = 14
+    descTitle.LayoutOrder = 15
+    descText.LayoutOrder = 16
     local function hideText()
         hideBtn.Text = g.HBFE_hide and "Open a server" or "Hide server"
     end
@@ -416,7 +417,7 @@ end)()
 ]==] .. a
 end, "save settings")
 
--- ============ Join player with script: список ============
+-- ============ Join player with script: список и окно входа ============
 patched = patchOnce(patched, 'createMenuButton("Executs", 2)', function()
     return 'createMenuButton("Join player with script", 2)'
 end, "menu name")
@@ -429,7 +430,7 @@ patched = patchOnce(patched, "joinPlayer(captured)", function()
     return "local g = (getgenv and getgenv()) or _G; if g.HBFE_openJoin then g.HBFE_openJoin(captured) end"
 end, "open window")
 
--- уведомления если сервер закрыт 
+-- уведомление, когда другой игрок закрыл или открыл сервер
 patched = patchOnce(patched, "presence[uid] = {", function(a)
     return [==[local old = presence[uid]
             local closed = tostring(data.j or "") == ""
@@ -528,7 +529,8 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
                 join.Visible = not closed
                 lock.Visible = closed
                 why.Visible = closed
-                gameText.Text = closed and "" or ("Game: " .. tostring(current.gameName or "?"))
+                gameText.Text = (closed and "" or ("Game: " .. tostring(current.gameName or "?")))
+                    .. (type(current.cc) == "string" and ("  Country: " .. current.cc) or "")
                 w.BackgroundColor3 = frame.BackgroundColor3
                 x.BackgroundColor3 = frame.BackgroundColor3
                 av.BackgroundColor3 = frame.BackgroundColor3
@@ -541,7 +543,7 @@ end)()
 ]==] .. a
 end, "join window")
 
--- ============ TIME ============
+-- ============ время и дисплей-ник в чате ============
 patched = patchOnce(patched, [==[t = "msg",]==], function()
     return [==[t = "msg", d = player.DisplayName,]==]
 end, "send display name")
@@ -559,6 +561,7 @@ patched = patchOnce(patched, [==[showToast(name .. ": " .. msg)]==], function()
     return [==[showToast(((type(data.d) == "string" and data.d ~= "") and data.d or name) .. ": " .. msg)]==]
 end, "toast name")
 
+-- ============ предупреждение об открытом чате ============
 patched = patchOnce(patched, 'addLine(currentChannel(), "[" .. os.date', function(a)
     return "pcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_hideNotice(currentChannel()) end)\n    " .. a
 end, "hide notice")
@@ -584,6 +587,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
         notices[channel] = l
     end
 
+    -- убираем после первого своего сообщения в этом чате
     g.HBFE_hideNotice = function(channel)
         if notices[channel] then
             notices[channel]:Destroy()
@@ -594,33 +598,46 @@ end)()
 ]==] .. a
 end, "open chat notice")
 
--- ============ перевод сообщения ============
+-- ============ перевод сообщения по нажатию ============
 patched = patchOnce(patched, "label.LayoutOrder = lineCount", function(a)
     return a .. [==[
 
     do
-        local tap = Instance.new("TextButton")
-        tap.Size = UDim2.new(1, 0, 1, 0)
-        tap.BackgroundTransparency = 1
-        tap.Text = ""
-        tap.Parent = label
+        local original, translated, lang = text, nil, nil
+        local shown, busy, startPos = false, false, nil
 
-        local original, translated, shown, busy = text, nil, false, false
-        tap.Activated:Connect(function()
+        local function encode(str)
+            return (str:gsub("[^%w%-_%.~]", function(c)
+                return string.format("%%%02X", string.byte(c))
+            end))
+        end
+
+        local function httpGet(url)
+            local ok, res = pcall(function() return game:HttpGet(url) end)
+            if ok then return res end
+            local req = request or http_request or (syn and syn.request)
+            if not req then error(res) end
+            local r = req({Url = url, Method = "GET"})
+            if r.StatusCode ~= 200 then error("HTTP " .. tostring(r.StatusCode)) end
+            return r.Body
+        end
+
+        local function onTap()
             if busy then return end
-            if shown then -- второе нажатие возвращает оригинал
-                label.Text = original
-                shown = false
+            if shown then
+                label.Text, shown = original, false
                 return
             end
-            if not translated then
+            local g = (getgenv and getgenv()) or _G
+            local target = g.HBFE_lang or "ru"
+            if not translated or lang ~= target then
                 busy = true
                 local head, body = original:match("^(.-: )(.*)$")
                 if not head then head, body = "", original end
                 local ok, result = pcall(function()
-                    local url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q="
-                        .. HttpService:UrlEncode(body)
-                    local data = HttpService:JSONDecode(game:HttpGet(url))
+                    local data = HttpService:JSONDecode(httpGet(
+                        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&tl="
+                        .. target .. "&q=" .. encode(body)))
                     local out = ""
                     for _, part in ipairs(data[1]) do
                         out = out .. tostring(part[1])
@@ -629,19 +646,35 @@ patched = patchOnce(patched, "label.LayoutOrder = lineCount", function(a)
                 end)
                 busy = false
                 if not ok or result == "" then
-                    showToast("Перевод не получился")
+                    warn("[HB translate] " .. tostring(result))
+                    showToast("Translate failed, see F9")
                     return
                 end
-                translated = head .. result .. "  (перевод)"
+                translated, lang = head .. result .. "  (" .. target .. ")", target
             end
-            label.Text = translated
-            shown = true
+            label.Text, shown = translated, true
+        end
+
+        label.Active = true
+        local function isPress(input)
+            return input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch
+        end
+        label.InputBegan:Connect(function(input)
+            if isPress(input) then startPos = input.Position end
+        end)
+        label.InputEnded:Connect(function(input)
+            -- нажатие, а не прокрутка
+            if isPress(input) and startPos and (input.Position - startPos).Magnitude < 10 then
+                task.spawn(onTap)
+            end
+            startPos = nil
         end)
     end
 ]==]
 end, "translate")
 
--- ============ размер сообщений ============
+-- ============ размер сообщений (только в чате) ============
 patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
     return [==[;(function()
     local g = (getgenv and getgenv()) or _G
@@ -698,7 +731,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
     addCorner(x, 6)
     addStroke(x)
 
-    -- широкая зона
+    -- широкая зона, чтобы было удобно тянуть пальцем
     local track = make("TextButton", UDim2.new(1, -40, 0, 30), UDim2.new(0, 20, 0, 58), 91)
     track.Text, track.BackgroundTransparency, track.AutoButtonColor = "", 1, false
     local line = make("Frame", UDim2.new(1, -40, 0, 6), UDim2.new(0, 20, 0, 70), 92)
@@ -758,6 +791,75 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
 end)()
 ]==] .. a
 end, "message size")
+
+-- ============ страна (только по желанию) и язык перевода ============
+patched = patchOnce(patched, "j = ((getgenv and getgenv()) or _G).HBFE_hide", function(a)
+    return "cc = ((getgenv and getgenv()) or _G).HBFE_country, " .. a
+end, "send country")
+
+patched = patchOnce(patched, 't = "msg", d = player.DisplayName,', function(a)
+    return a .. " cc = ((getgenv and getgenv()) or _G).HBFE_country,"
+end, "country in message")
+
+patched = patchOnce(patched, 'local shown = (type(data.d) == "string" and data.d ~= "") and data.d or name', function(a)
+    return a .. [==[
+
+        if type(data.cc) == "string" and data.cc:match("^%u%u$") then
+            shown = shown .. " [" .. data.cc .. "]"
+        end]==]
+end, "show country")
+
+patched = patchOnce(patched, "presence[uid] = {", function(a)
+    return a .. [==[cc = data.cc,]==]
+end, "keep country")
+
+patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
+    return [==[;(function()
+    local g = (getgenv and getgenv()) or _G
+    local FILE = "hbfe_lang.json"
+    local LocalizationService = game:GetService("LocalizationService")
+
+    -- язык по умолчанию берём из настроек Roblox
+    local auto = string.lower(player.LocaleId):match("^%a+") or "en"
+    if auto == "zh" then auto = "zh-CN" end
+    local langs = {"auto", "ru", "en", "es", "pt", "de", "fr", "tr", "uk", "kk", "uz"}
+    local index = 1
+
+    local ok, saved = pcall(function()
+        return HttpService:JSONDecode(readfile(FILE))
+    end)
+    if ok and type(saved) == "table" then
+        if langs[saved.lang] then index = saved.lang end
+    end
+
+    local function save()
+        pcall(function()
+            writefile(FILE, HttpService:JSONEncode({lang = index}))
+        end)
+    end
+
+    local function button(name, order)
+        local b = rainbowBtn:Clone()
+        b.Name, b.LayoutOrder, b.Parent = name, order, settingsPanel
+        return b
+    end
+    local langBtn = button("HBLang", 14)
+
+    local function refresh()
+        g.HBFE_country = nil -- страну не отправляем
+        g.HBFE_lang = index == 1 and auto or langs[index]
+        langBtn.Text = "Translate to: " .. g.HBFE_lang .. (index == 1 and " (auto)" or "")
+    end
+
+    langBtn.MouseButton1Click:Connect(function()
+        index = index % #langs + 1
+        refresh()
+        save()
+    end)
+    task.spawn(refresh)
+end)()
+]==] .. a
+end, "country and language")
 
 -- ================================================================
 -- MODERATION ADDON
@@ -2313,7 +2415,7 @@ local ok3, err3 = pcall(function()
         refreshList(true)
     end
 
-    -- ============ SETTINGS: ============
+    -- ============ SETTINGS: плитка игроков ============
     local settingsGrid
     do
         local holder = mk("Frame", {
@@ -2494,7 +2596,7 @@ local ok3, err3 = pcall(function()
         end
     end
 
-    -- FIX: View Id players — внутри friendsPanel,
+    -- FIX: View Id players — внутри friendsPanel, под заголовком
     local viewBtn = mk("TextButton", {
         Name = "ViewIdPlayers",
         Size = UDim2.new(1, -10, 0, 18),
