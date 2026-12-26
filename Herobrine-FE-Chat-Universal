@@ -966,6 +966,20 @@ local function moderationAddon()
         return (ok and s or tostring(t)) .. " UTC"
     end
 
+    local function timeLeft(t)
+        local sec = math.max(0, math.floor((tonumber(t) or 0) - os.time()))
+        local d, h = math.floor(sec / 86400), math.floor(sec % 86400 / 3600)
+        local m, sc = math.floor(sec % 3600 / 60), sec % 60
+        if d > 0 then return d .. "d " .. h .. "h " .. m .. "m" end
+        if h > 0 then return h .. "h " .. m .. "m " .. sc .. "s" end
+        return m .. "m " .. sc .. "s"
+    end
+
+    local function untilText(t)
+        local ok, s = pcall(os.date, "%d.%m.%Y %H:%M", tonumber(t))
+        return timeLeft(t) .. " left, until " .. (ok and s or "?")
+    end
+
     local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
     local function b64enc(data)
@@ -1168,8 +1182,8 @@ local function moderationAddon()
 
     local muteBanner = mk("TextLabel", {
         Name = "HBMuteBanner",
-        Size = UDim2.new(1, -12, 0, 28),
-        Position = UDim2.new(0, 6, 0, 150),
+        Size = UDim2.new(1, -14, 0, 26),
+        Position = UDim2.new(0, 7, 0, 164),
         BackgroundColor3 = DARK,
         BorderSizePixel = 0,
         Text = "",
@@ -1183,13 +1197,17 @@ local function moderationAddon()
         ZIndex = 30,
     }, frame)
     addStroke(muteBanner, ORANGE)
+    mk("UICorner", {CornerRadius = UDim.new(0, 6)}, muteBanner) -- addCorner здесь недоступен
+    muteBanner.TextSize = 11
+    muteBanner.TextWrapped = true
+    muteBanner.TextTruncate = Enum.TextTruncate.AtEnd
 
     applySelfState = function()
         local ban, mute = selfActive()
 
         if ban then
             banReason.Text = tostring(ban.reason or "No reason given")
-            banUntil.Text = "Until: " .. fmtDate(ban.expiresAt)
+            banUntil.Text = untilText(ban.expiresAt)
             overlay.Visible = true
             pcall(function() inputBox:ReleaseFocus() end)
             if closeButton then closeButton.ZIndex = 45 end
@@ -1201,7 +1219,7 @@ local function moderationAddon()
         end
 
         if mute and not ban then
-            muteBanner.Text = "MUTED until " .. fmtDate(mute.expiresAt) .. ": " .. tostring(mute.reason or "No reason given")
+            muteBanner.Text = "MUTED: " .. untilText(mute.expiresAt) .. " | " .. tostring(mute.reason or "No reason given")
             muteBanner.Visible = true
             inputBox.TextEditable = false
             inputBox.Text = ""
@@ -1211,6 +1229,13 @@ local function moderationAddon()
             inputBox.TextEditable = true
         end
     end
+
+    task.spawn(function()
+        while muteBanner.Parent do
+            task.wait(1)
+            pcall(applySelfState) -- обновляет время и снимает мут, когда срок вышел
+        end
+    end)
 
     G.HBFE_mod_cansend = function()
         local ban, mute = selfActive()
