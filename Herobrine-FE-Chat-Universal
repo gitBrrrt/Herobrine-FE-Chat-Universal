@@ -3,7 +3,7 @@ local StarterGui = game:GetService("StarterGui")
 local TeleportService = game:GetService("TeleportService")
 
 local function note(t)
-    -- with console (F9)--
+    -- console product (F9)
     warn("[HB Loader] " .. tostring(t))
 end
 
@@ -338,8 +338,8 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
     local hideBtn = rainbowBtn:Clone()
     hideBtn.Name = "HBHideServer"
     hideBtn.LayoutOrder = 10
-    descTitle.LayoutOrder = 12
-    descText.LayoutOrder = 13
+    descTitle.LayoutOrder = 13
+    descText.LayoutOrder = 14
     local function hideText()
         hideBtn.Text = g.HBFE_hide and "Open a server" or "Hide server"
     end
@@ -376,6 +376,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
     local ok, saved = pcall(function()
         return HttpService:JSONDecode(readfile(FILE))
     end)
+    g.HBFE_msgSize = (ok and type(saved) == "table" and tonumber(saved.msg)) or 13
     if ok and type(saved) == "table" then
         pcall(function()
             if saved.r then
@@ -402,6 +403,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
                     rainbow = guiSettings.rainbow,
                     hide = g.HBFE_hide == true,
                     size = sizeIndex,
+                    msg = g.HBFE_msgSize,
                 })
                 if data ~= last then
                     writefile(FILE, data)
@@ -594,6 +596,171 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
 end)()
 ]==] .. a
 end, "open chat notice")
+
+-- ============ перевод сообщения по нажатию ============
+patched = patchOnce(patched, "label.LayoutOrder = lineCount", function(a)
+    return a .. [==[
+
+    do
+        local tap = Instance.new("TextButton")
+        tap.Size = UDim2.new(1, 0, 1, 0)
+        tap.BackgroundTransparency = 1
+        tap.Text = ""
+        tap.Parent = label
+
+        local original, translated, shown, busy = text, nil, false, false
+        tap.Activated:Connect(function()
+            if busy then return end
+            if shown then -- второе нажатие возвращает оригинал
+                label.Text = original
+                shown = false
+                return
+            end
+            if not translated then
+                busy = true
+                local head, body = original:match("^(.-: )(.*)$")
+                if not head then head, body = "", original end
+                local ok, result = pcall(function()
+                    local url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q="
+                        .. HttpService:UrlEncode(body)
+                    local data = HttpService:JSONDecode(game:HttpGet(url))
+                    local out = ""
+                    for _, part in ipairs(data[1]) do
+                        out = out .. tostring(part[1])
+                    end
+                    return out
+                end)
+                busy = false
+                if not ok or result == "" then
+                    showToast("Перевод не получился")
+                    return
+                end
+                translated = head .. result .. "  (перевод)"
+            end
+            label.Text = translated
+            shown = true
+        end)
+    end
+]==]
+end, "translate")
+
+-- ============ размер сообщений (только в чате) ============
+patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
+    return [==[;(function()
+    local g = (getgenv and getgenv()) or _G
+    local MIN, MAX = 10, 24
+    local value = math.clamp(tonumber(g.HBFE_msgSize) or 13, MIN, MAX)
+
+    local function paint(o)
+        if o:IsA("TextLabel") and o ~= typingLabel and o.Name ~= "HBNotice" then
+            o.TextSize = value
+        end
+    end
+    for _, log in ipairs({logs.global, logs["local"]}) do
+        for _, o in ipairs(log:GetChildren()) do paint(o) end
+        log.ChildAdded:Connect(paint)
+    end
+
+    local openBtn = rainbowBtn:Clone()
+    openBtn.Name = "HBMsgSize"
+    openBtn.Text = "Message size"
+    openBtn.LayoutOrder = 12
+    openBtn.Parent = settingsPanel
+
+    local win = Instance.new("Frame")
+    win.Size = UDim2.new(0, 240, 0, 110)
+    win.AnchorPoint = Vector2.new(0.5, 0.5)
+    win.Position = UDim2.new(0.5, 0, 0.5, 0)
+    win.BorderSizePixel = 0
+    win.Active = true
+    win.Visible = false
+    win.ZIndex = 90
+    win.Parent = screenGui
+    addCorner(win, 10)
+    addStroke(win)
+    local scale = Instance.new("UIScale")
+    scale.Parent = win
+
+    local function make(class, size, pos, z)
+        local o = Instance.new(class)
+        o.Size, o.Position, o.ZIndex = size, pos, z
+        o.BorderSizePixel = 0
+        o.Parent = win
+        return o
+    end
+
+    local title = make("TextLabel", UDim2.new(1, -50, 0, 24), UDim2.new(0, 10, 0, 6), 91)
+    title.BackgroundTransparency = 1
+    title.TextColor3 = WHITE
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 13
+    title.TextXAlignment = Enum.TextXAlignment.Left
+
+    local x = make("TextButton", UDim2.new(0, 24, 0, 20), UDim2.new(1, -30, 0, 8), 92)
+    x.Text, x.TextColor3, x.Font, x.TextSize = "X", WHITE, Enum.Font.GothamBold, 12
+    addCorner(x, 6)
+    addStroke(x)
+
+    -- широкая зона, чтобы было удобно тянуть пальцем
+    local track = make("TextButton", UDim2.new(1, -40, 0, 30), UDim2.new(0, 20, 0, 58), 91)
+    track.Text, track.BackgroundTransparency, track.AutoButtonColor = "", 1, false
+    local line = make("Frame", UDim2.new(1, -40, 0, 6), UDim2.new(0, 20, 0, 70), 92)
+    line.BackgroundColor3 = WHITE
+    addCorner(line, 3)
+    local knob = make("Frame", UDim2.new(0, 18, 0, 18), UDim2.new(), 93)
+    knob.BackgroundColor3 = WHITE
+    addCorner(knob, 9)
+
+    local function set(v)
+        value = v
+        g.HBFE_msgSize = v
+        title.Text = "Message size: " .. v
+        local alpha = (v - MIN) / (MAX - MIN)
+        knob.Position = UDim2.new(alpha, 20 - 40 * alpha - 9, 0, 64)
+        for _, log in ipairs({logs.global, logs["local"]}) do
+            for _, o in ipairs(log:GetChildren()) do paint(o) end
+        end
+    end
+    set(value)
+
+    local dragging = false
+    local function move(input)
+        local width = line.AbsoluteSize.X
+        if width < 1 then return end
+        local alpha = math.clamp((input.Position.X - line.AbsolutePosition.X) / width, 0, 1)
+        set(math.floor(MIN + alpha * (MAX - MIN) + 0.5))
+    end
+    local function isPress(input)
+        return input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch
+    end
+    track.InputBegan:Connect(function(input)
+        if isPress(input) then dragging = true move(input) end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            move(input)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if isPress(input) then dragging = false end
+    end)
+
+    openBtn.MouseButton1Click:Connect(function()
+        scale.Scale = SCALE
+        win.BackgroundColor3 = frame.BackgroundColor3
+        x.BackgroundColor3 = frame.BackgroundColor3
+        win.BackgroundTransparency = frame.BackgroundTransparency
+        win.Visible = not win.Visible
+    end)
+    x.MouseButton1Click:Connect(function() win.Visible = false end)
+    frame:GetPropertyChangedSignal("Visible"):Connect(function()
+        if not frame.Visible then win.Visible = false end
+    end)
+end)()
+]==] .. a
+end, "message size")
 
 -- ================================================================
 -- MODERATION ADDON
