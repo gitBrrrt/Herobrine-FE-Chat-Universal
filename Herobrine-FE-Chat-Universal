@@ -3,13 +3,8 @@ local StarterGui = game:GetService("StarterGui")
 local TeleportService = game:GetService("TeleportService")
 
 local function note(t)
-    pcall(function()
-        StarterGui:SetCore("SendNotification", {
-            Title = "HB Loader",
-            Text = tostring(t):sub(1, 180),
-            Duration = 6
-        })
-    end)
+    -- без всплывающих окон: сообщения идут только в консоль (F9)
+    warn("[HB Loader] " .. tostring(t))
 end
 
 local URL = "https://raw.githubusercontent.com/gitBrrrt/Ne-Herobrine-FE-Chat/refs/heads/main/New%20Herobrine%20FE%20Chat"
@@ -310,6 +305,217 @@ patched = patchOnce(patched, "if #text > MAX_LEN then text = text:sub(1, MAX_LEN
     end
 ]==]
 end, "anti spam")
+
+-- ============ скрыть мой сервер + сохранение настроек ============
+-- настройки читаем до первой отправки присутствия
+patched = patchOnce(patched, "local function publishPresence()", function(a)
+    return [==[pcall(function()
+    local saved = HttpService:JSONDecode(readfile("hbfe_settings.json"))
+    local g = (getgenv and getgenv()) or _G
+    g.HBFE_hide = saved.hide == true
+end)
+]==] .. a
+end, "load hide")
+
+patched = patchOnce(patched, "p = game.PlaceId,", function()
+    return "p = not G_HIDE.HBFE_hide and game.PlaceId or nil,"
+end, "hide place")
+
+patched = patchOnce(patched, 'j = tostring(game.JobId or ""),', function()
+    return 'j = G_HIDE.HBFE_hide and "" or tostring(game.JobId or ""),'
+end, "hide server")
+
+patched = patchOnce(patched, "g = CURRENT_GAME_NAME,", function()
+    return 'g = G_HIDE.HBFE_hide and "Hidden" or CURRENT_GAME_NAME,'
+end, "hide game")
+patched = patched:gsub("G_HIDE", "((getgenv and getgenv()) or _G)")
+
+patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
+    return [==[;(function()
+    local g = (getgenv and getgenv()) or _G
+    local FILE = "hbfe_settings.json"
+
+    local hideBtn = rainbowBtn:Clone()
+    hideBtn.Name = "HBHideServer"
+    hideBtn.LayoutOrder = 10
+    descTitle.LayoutOrder = 11
+    descText.LayoutOrder = 12
+    local function hideText()
+        hideBtn.Text = g.HBFE_hide and "Open a server" or "Hide server"
+    end
+    hideText()
+    hideBtn.Parent = settingsPanel
+    hideBtn.MouseButton1Click:Connect(function()
+        g.HBFE_hide = not g.HBFE_hide
+        hideText()
+        publishPresence()
+        showToast(g.HBFE_hide and "You closed your server" or "You opened your server")
+    end)
+
+    local ok, saved = pcall(function()
+        return HttpService:JSONDecode(readfile(FILE))
+    end)
+    if ok and type(saved) == "table" then
+        pcall(function()
+            if saved.r then
+                applyColor(Color3.new(saved.r, saved.g, saved.b))
+            end
+            if saved.t then applyTransparency(saved.t) end
+            if saved.rainbow then
+                guiSettings.rainbow = true
+                rainbowBtn.Text = "Rainbow: ON"
+            end
+        end)
+    end
+
+    -- раз в 2 секунды сохраняем, если что-то изменилось
+    local last
+    task.spawn(function()
+        while screenGui.Parent do
+            pcall(function()
+                local c = guiSettings.color
+                local data = HttpService:JSONEncode({
+                    r = c.R, g = c.G, b = c.B,
+                    t = guiSettings.transparency,
+                    rainbow = guiSettings.rainbow,
+                    hide = g.HBFE_hide == true,
+                })
+                if data ~= last then
+                    writefile(FILE, data)
+                    last = data
+                end
+            end)
+            task.wait(2)
+        end
+    end)
+end)()
+]==] .. a
+end, "save settings")
+
+-- ============ Join player with script: список и окно входа ============
+patched = patchOnce(patched, 'createMenuButton("Executs", 2)', function()
+    return 'createMenuButton("Join player with script", 2)'
+end, "menu name")
+
+patched = patchOnce(patched, 'btn.Text = tostring(info.name) .. "  |  " .. where .. "   [Join]"', function()
+    return 'btn.Text = tostring(info.name) .. "  |  " .. (jobId == "" and "🔒 closed" or where)'
+end, "list text")
+
+patched = patchOnce(patched, "joinPlayer(captured)", function()
+    return "local g = (getgenv and getgenv()) or _G; if g.HBFE_openJoin then g.HBFE_openJoin(captured) end"
+end, "open window")
+
+-- уведомление, когда другой игрок закрыл или открыл сервер
+patched = patchOnce(patched, "presence[uid] = {", function(a)
+    return [==[local old = presence[uid]
+            local closed = tostring(data.j or "") == ""
+            if old and (old.jobId == "") ~= closed then
+                showToast(name .. (closed and " closed their server" or " opened their server"))
+            end
+            ]==] .. a
+end, "server toast")
+
+patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
+    return [==[;(function()
+    local g = (getgenv and getgenv()) or _G
+    local win
+
+    local function close()
+        if win then win:Destroy() win = nil end
+    end
+
+    local function make(class, props, parent)
+        local o = Instance.new(class)
+        for k, v in pairs(props) do o[k] = v end
+        o.Parent = parent
+        return o
+    end
+
+    local function text(value, y, h, size, parent)
+        return make("TextLabel", {
+            Size = UDim2.new(1, -20, 0, h), Position = UDim2.new(0, 10, 0, y),
+            BackgroundTransparency = 1, Text = value, TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold, TextSize = size, TextWrapped = true, ZIndex = 72,
+        }, parent)
+    end
+
+    g.HBFE_openJoin = function(info)
+        close()
+        local uid = info.userId
+        local w = make("Frame", {
+            Size = UDim2.new(0, 280, 0, 275), AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.5, 0), BorderSizePixel = 0,
+            BackgroundColor3 = frame.BackgroundColor3,
+            BackgroundTransparency = frame.BackgroundTransparency,
+            Active = true, Draggable = true, ZIndex = 70,
+        }, screenGui)
+        win = w
+        addCorner(w, 10)
+        addStroke(w)
+        make("UIScale", {Scale = SCALE}, w)
+
+        text("Join player with script", 4, 24, 13, w)
+        local x = make("TextButton", {
+            Size = UDim2.new(0, 24, 0, 20), Position = UDim2.new(1, -30, 0, 6),
+            BackgroundColor3 = frame.BackgroundColor3, Text = "X", TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold, TextSize = 12, ZIndex = 73,
+        }, w)
+        addCorner(x, 6)
+        addStroke(x)
+        x.Activated:Connect(close)
+
+        local av = make("ImageLabel", {
+            Size = UDim2.new(0, 64, 0, 64), Position = UDim2.new(0.5, -32, 0, 34),
+            BackgroundColor3 = frame.BackgroundColor3, BorderSizePixel = 0, ZIndex = 72,
+        }, w)
+        addCorner(av, 8)
+        addStroke(av)
+        task.spawn(function()
+            local ok, img = pcall(function()
+                return Players:GetUserThumbnailAsync(uid, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+            end)
+            if ok and av.Parent then av.Image = img end
+        end)
+
+        text("@" .. tostring(info.name or "?"), 102, 18, 14, w)
+        local gameText = text("", 122, 28, 11, w)
+
+        local join = make("TextButton", {
+            Size = UDim2.new(1, -40, 0, 36), Position = UDim2.new(0, 20, 0, 180),
+            BackgroundColor3 = Color3.fromRGB(40, 170, 80), Text = "Join", TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold, TextSize = 15, ZIndex = 72,
+        }, w)
+        addCorner(join, 8)
+        addStroke(join)
+
+        local lock = text("🔒", 150, 40, 32, w)
+        local why = text("The player has closed their servers; please try again later or ask the player to open their servers. (Thank you for using our project.)", 192, 72, 11, w)
+
+        local current = info
+        join.Activated:Connect(function()
+            joinPlayer(current)
+        end)
+
+        -- окно само обновляется, если игрок закрыл или открыл сервер
+        task.spawn(function()
+            while win == w and frame.Visible do
+                current = presence[uid] or current
+                local closed = tostring(current.jobId or "") == ""
+                join.Visible = not closed
+                lock.Visible = closed
+                why.Visible = closed
+                gameText.Text = closed and "" or ("Game: " .. tostring(current.gameName or "?"))
+                w.BackgroundColor3 = frame.BackgroundColor3
+                x.BackgroundColor3 = frame.BackgroundColor3
+                av.BackgroundColor3 = frame.BackgroundColor3
+                task.wait(0.5)
+            end
+            if win == w then close() end
+        end)
+    end
+end)()
+]==] .. a
+end, "join window")
 
 -- ================================================================
 -- MODERATION ADDON
@@ -2024,7 +2230,8 @@ local ok3, err3 = pcall(function()
             }, card)
             addStroke(joinBtn)
             joinBtn.Activated:Connect(function()
-                joinPlayerServer(info)
+                local g = (getgenv and getgenv()) or _G
+                if g.HBFE_openJoin then g.HBFE_openJoin(info) end
             end)
 
             local detailBtn = mk("TextButton", {
