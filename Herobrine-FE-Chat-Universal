@@ -48,23 +48,29 @@ local function patchOnce(text, anchor, build, label)
     return text
 end
 
-patched = patchOnce(patched, "local seenCount = 0", function(a)
-    return "pcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_publish = publish end)\n" .. a
+patched = patchOnce(patched, "local function processPayload(data)", function(a)
+    return [==[pcall(function()
+    local g = (getgenv and getgenv()) or _G
+    g.HBFE_publish = function(payload, topic) publishTo(topic or currentTopic, payload) end
+end)
+]==] .. a
 end, "publish export")
 
-patched = patchOnce(patched, "local sender = Players:GetPlayerByUserId(data.u)", function(a)
-    return [==[do
+patched = patchOnce(patched, 'local ch = data.c or "local"', function(a)
+    return a .. [==[
+
+    do
         local g = (getgenv and getgenv()) or _G
-        if data.t == "banupdate" then
+        if typ == "banupdate" then
             if g.HBFE_mod_refresh then pcall(g.HBFE_mod_refresh, data.rv) end
             return
         end
-        if g.HBFE_mod_drop then
+        if (typ == "msg" or typ == "typing") and g.HBFE_mod_drop then
             local okDrop, dropIt = pcall(g.HBFE_mod_drop, data.u, data.n)
             if okDrop and dropIt then return end
         end
     end
-    ]==] .. a
+]==]
 end, "message filter")
 
 patched = patchOnce(patched, "local function sendMessage()", function(a)
@@ -80,10 +86,6 @@ patched = patchOnce(patched, "local function sendMessage()", function(a)
 ]==]
 end, "send guard")
 
--- FIX: полностью отключаем изменение размера frame в setMenuLayout
-patched = patchOnce(patched, "frame.Size = UDim2.new(0, 280, 0, inputY + 111)", function(a)
-    return "-- FIX: frame.Size не меняется"
-end, "menu size lock")
 
 -- FIX: фиксируем позицию поля ввода и кнопок внизу
 patched = patchOnce(patched, "inputBox.Position = UDim2.new(0, 7, 0, inputY)", function(a)
@@ -102,24 +104,8 @@ patched = patchOnce(patched, "statusLabel.Position = UDim2.new(0, 7, 0, inputY +
     return "statusLabel.Position = UDim2.new(0, 7, 0, 226)"
 end, "status pos lock")
 
--- FIX: прокрутка во всех панелях (Service/Executs/Settings)
-patched = patchOnce(patched, "p.ScrollBarThickness = 3", function(a)
-    return [[p.ScrollBarThickness = 6
-    p.ScrollingEnabled = true
-    p.ScrollingDirection = Enum.ScrollingDirection.Y
-    p.ElasticBehavior = Enum.ElasticBehavior.Never
-    p.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    p.CanvasSize = UDim2.new(0, 0, 0, 400)]]
-end, "panel scroll")
 
--- FIX: тост меньше, обводка на окно
-patched = patchOnce(patched, "toast.Size = UDim2.new(0, 260, 0, 42)", function(a)
-    return "toast.Size = UDim2.new(0, 200, 0, 32)"
-end, "toast size")
 
-patched = patchOnce(patched, "toast.Position = UDim2.new(1, -280, 0, 18)", function(a)
-    return "toast.Position = UDim2.new(1, -212, 0, 14)"
-end, "toast position")
 
 patched = patchOnce(patched, "toastStroke.Parent = toast", function(a)
     return [[toastStroke.Parent = toast
@@ -309,6 +295,21 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
 end)()
 ]==] .. a
 end, "mode toast")
+
+-- ============ защита от спама: 1 секунда ============
+patched = patchOnce(patched, "if #text > MAX_LEN then text = text:sub(1, MAX_LEN) end", function(a)
+    return a .. [==[
+
+    do
+        local g = (getgenv and getgenv()) or _G
+        if os.clock() - (g.HBFE_lastSend or -10) < 1 then
+            showToast("Wait 1 second")
+            return -- текст остаётся в поле
+        end
+        g.HBFE_lastSend = os.clock()
+    end
+]==]
+end, "anti spam")
 
 -- ================================================================
 -- MODERATION ADDON
