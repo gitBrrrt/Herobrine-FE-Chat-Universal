@@ -1291,13 +1291,6 @@ local function moderationAddon()
 
     if me.UserId ~= OWNER_ID then return end
 
-    local UNITS = {
-        {label = "hours", seconds = 3600},
-        {label = "days", seconds = 86400},
-        {label = "months", seconds = 30 * 86400},
-        {label = "years", seconds = 365 * 86400},
-    }
-
     local wins = {}
 
     local function closeWin(name)
@@ -1606,12 +1599,13 @@ local function moderationAddon()
         label(win, "Username:  @" .. c.name, UDim2.new(1, -24, 0, 18), UDim2.new(0, 12, 0, 54), {TextTruncate = Enum.TextTruncate.AtEnd})
         label(win, "User ID:  " .. tostring(c.userId), UDim2.new(1, -24, 0, 18), UDim2.new(0, 12, 0, 74))
 
-        local numberBox = mk("TextBox", {
-            Size = UDim2.new(0, 120, 0, 28),
+        -- одно поле для срока; подсказка пропадает, когда начинаешь писать
+        local timeBox = mk("TextBox", {
+            Size = UDim2.new(1, -24, 0, 28),
             Position = UDim2.new(0, 12, 0, 102),
             BackgroundColor3 = DARK,
             BorderSizePixel = 0,
-            PlaceholderText = "Number",
+            PlaceholderText = "1y 1mo 1d 1h 1m 1s",
             PlaceholderColor3 = GRAY,
             Text = "",
             TextColor3 = WHITE,
@@ -1619,15 +1613,7 @@ local function moderationAddon()
             TextSize = 14,
             ClearTextOnFocus = false,
         }, win)
-        addStroke(numberBox)
-        numberBox:GetPropertyChangedSignal("Text"):Connect(function()
-            local digits = numberBox.Text:gsub("%D", "")
-            if #digits > 4 then digits = digits:sub(1, 4) end
-            if digits ~= numberBox.Text then numberBox.Text = digits end
-        end)
-
-        local unitIndex = 1
-        local unitBtn = button(win, UNITS[1].label .. "  v", UDim2.new(0, 120, 0, 28), UDim2.new(0, 140, 0, 102), PURPLE, 13)
+        addStroke(timeBox)
 
         label(win, "Reason (the player will see it):", UDim2.new(1, -24, 0, 16), UDim2.new(0, 12, 0, 138), {TextSize = 11, TextColor3 = GRAY})
         local reasonBox = mk("TextBox", {
@@ -1653,42 +1639,6 @@ local function moderationAddon()
             if t ~= reasonBox.Text then reasonBox.Text = t end
         end)
 
-        local dropdown = mk("ScrollingFrame", {
-            Size = UDim2.new(0, 120, 0, 78),
-            Position = UDim2.new(0, 140, 0, 132),
-            BackgroundColor3 = DARK,
-            BorderSizePixel = 0,
-            ScrollBarThickness = 4,
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            CanvasSize = UDim2.new(0, 0, 0, 0),
-            Visible = false,
-            ZIndex = 90,
-        }, win)
-        addStroke(dropdown)
-        mk("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, dropdown)
-
-        for i, unit in ipairs(UNITS) do
-            local opt = mk("TextButton", {
-                Size = UDim2.new(1, -8, 0, 26),
-                BackgroundColor3 = PURPLE,
-                BorderSizePixel = 0,
-                Text = unit.label,
-                TextColor3 = WHITE,
-                Font = Enum.Font.GothamBold,
-                TextSize = 13,
-                LayoutOrder = i,
-            }, dropdown)
-            opt.Activated:Connect(function()
-                unitIndex = i
-                unitBtn.Text = unit.label .. "  v"
-                dropdown.Visible = false
-            end)
-        end
-
-        unitBtn.Activated:Connect(function()
-            dropdown.Visible = not dropdown.Visible
-        end)
-
         local status = label(win, "", UDim2.new(1, -150, 0, 30), UDim2.new(0, 12, 1, -42), {TextWrapped = true, TextSize = 11})
         local confirm = button(win, isBan and "BAN" or "MUTE", UDim2.new(0, 110, 0, 32), UDim2.new(1, -122, 1, -42), isBan and RED or ORANGE, 14)
 
@@ -1696,11 +1646,20 @@ local function moderationAddon()
         confirm.Activated:Connect(function()
             if busy then return end
 
-            local n = tonumber(numberBox.Text)
-            if not n or n < 1 or n ~= math.floor(n) then
-                status.Text = "Enter a whole number"
+            local UNIT = {y = 365 * 86400, mo = 30 * 86400, d = 86400, h = 3600, m = 60, s = 1}
+            local input = string.lower(timeBox.Text):gsub("[%s,]+", "")
+            local total = 0
+            local rest = input:gsub("(%d+)(%a+)", function(num, u)
+                if UNIT[u] then
+                    total = total + tonumber(num) * UNIT[u]
+                    return ""
+                end
+            end)
+            if total < 1 or rest ~= "" then
+                status.Text = "Example: 1d 2h 30m"
                 return
             end
+            local timeText = string.lower(timeBox.Text)
 
             if not loadToken() then
                 status.Text = "Token needed"
@@ -1708,8 +1667,7 @@ local function moderationAddon()
                 return
             end
 
-            local unit = UNITS[unitIndex]
-            local seconds = math.min(n * unit.seconds, 200 * 365 * 86400)
+            local seconds = math.min(total, 200 * 365 * 86400)
             local reason = clean(reasonBox.Text, MAX_REASON)
             if reason == "" then reason = "No reason given" end
 
@@ -1722,7 +1680,7 @@ local function moderationAddon()
                 reason = reason,
                 createdAt = os.time(),
                 expiresAt = os.time() + seconds,
-                duration = tostring(n) .. " " .. unit.label,
+                duration = timeText,
                 by = me.UserId,
             }
 
