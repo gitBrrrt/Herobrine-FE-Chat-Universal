@@ -3,7 +3,7 @@ local StarterGui = game:GetService("StarterGui")
 local TeleportService = game:GetService("TeleportService")
 
 local function note(t)
-    -- без всплывающих окон: сообщения идут только в консоль (F9)
+
     warn("[HB Loader] " .. tostring(t))
 end
 
