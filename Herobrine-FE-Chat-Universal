@@ -338,8 +338,8 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
     local hideBtn = rainbowBtn:Clone()
     hideBtn.Name = "HBHideServer"
     hideBtn.LayoutOrder = 10
-    descTitle.LayoutOrder = 11
-    descText.LayoutOrder = 12
+    descTitle.LayoutOrder = 12
+    descText.LayoutOrder = 13
     local function hideText()
         hideBtn.Text = g.HBFE_hide and "Open a server" or "Hide server"
     end
@@ -352,6 +352,27 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
         showToast(g.HBFE_hide and "You closed your server" or "You opened your server")
     end)
 
+    -- размер окна
+    local sizes = {
+        {0.65, "Small"}, {0.82, "Normal"}, {1.0, "Big"}, {1.2, "Very big"},
+    }
+    local sizeIndex = 2
+    local sizeBtn = rainbowBtn:Clone()
+    sizeBtn.Name = "HBWindowSize"
+    sizeBtn.LayoutOrder = 11
+    sizeBtn.Parent = settingsPanel
+    local function setSize(i)
+        sizeIndex = i
+        SCALE = sizes[i][1] -- это значение использует и плавное открытие
+        frameScale.Scale = SCALE
+        iconScale.Scale = SCALE
+        sizeBtn.Text = "Window size: " .. sizes[i][2]
+    end
+    setSize(2)
+    sizeBtn.MouseButton1Click:Connect(function()
+        setSize(sizeIndex % #sizes + 1)
+    end)
+
     local ok, saved = pcall(function()
         return HttpService:JSONDecode(readfile(FILE))
     end)
@@ -361,6 +382,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
                 applyColor(Color3.new(saved.r, saved.g, saved.b))
             end
             if saved.t then applyTransparency(saved.t) end
+            if sizes[saved.size] then setSize(saved.size) end
             if saved.rainbow then
                 guiSettings.rainbow = true
                 rainbowBtn.Text = "Rainbow: ON"
@@ -379,6 +401,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
                     t = guiSettings.transparency,
                     rainbow = guiSettings.rainbow,
                     hide = g.HBFE_hide == true,
+                    size = sizeIndex,
                 })
                 if data ~= last then
                     writefile(FILE, data)
@@ -516,6 +539,24 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
 end)()
 ]==] .. a
 end, "join window")
+
+-- ============ время и дисплей-ник в чате ============
+patched = patchOnce(patched, [==[t = "msg",]==], function()
+    return [==[t = "msg", d = player.DisplayName,]==]
+end, "send display name")
+
+patched = patchOnce(patched, [==[addLine(currentChannel(), player.Name .. ": " .. text]==], function()
+    return [==[addLine(currentChannel(), "[" .. os.date("%H:%M") .. "] " .. player.DisplayName .. ": " .. text]==]
+end, "own line")
+
+patched = patchOnce(patched, [==[addLine(channel, name .. ": " .. msg)]==], function()
+    return [==[local shown = (type(data.d) == "string" and data.d ~= "") and data.d or name
+        addLine(channel, "[" .. os.date("%H:%M") .. "] " .. shown .. ": " .. msg)]==]
+end, "their line")
+
+patched = patchOnce(patched, [==[showToast(name .. ": " .. msg)]==], function()
+    return [==[showToast(((type(data.d) == "string" and data.d ~= "") and data.d or name) .. ": " .. msg)]==]
+end, "toast name")
 
 -- ================================================================
 -- MODERATION ADDON
