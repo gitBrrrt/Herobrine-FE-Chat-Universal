@@ -151,6 +151,165 @@ patched = patchOnce(patched, "title.TextSize = 13", function(a)
     return "title.TextSize = 11"
 end, "title text")
 
+-- ============ сообщение над головой ============
+G.HBFE_say = function(userId, text)
+    local plr = Players:GetPlayerByUserId(userId)
+    local head = plr and plr.Character and plr.Character:FindFirstChild("Head")
+    if not head then return end
+    local gui = Players.LocalPlayer:WaitForChild("PlayerGui")
+    local name = "HBSay_" .. tostring(userId)
+    local old = gui:FindFirstChild(name)
+    if old then old:Destroy() end
+
+    local bb = Instance.new("BillboardGui")
+    bb.Name = name
+    bb.Adornee = head
+    bb.Size = UDim2.new(0, 200, 0, 60)
+    bb.StudsOffset = Vector3.new(0, 4.2, 0)
+    bb.AlwaysOnTop = true
+    bb.ResetOnSpawn = false
+
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, 0, 1, 0)
+    l.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+    l.BackgroundTransparency = 0.2
+    l.TextColor3 = Color3.new(1, 1, 1)
+    l.Font = Enum.Font.GothamBold
+    l.TextSize = 13
+    l.TextWrapped = true
+    l.TextTruncate = Enum.TextTruncate.AtEnd
+    l.Text = text
+    l.Parent = bb
+    Instance.new("UICorner", l)
+
+    bb.Parent = gui
+    task.delay(6, function() bb:Destroy() end)
+end
+
+patched = patchOnce(patched, 'addLine(currentChannel(), player.Name .. ": " .. text', function(a)
+    return "pcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_say(player.UserId, text) end)\n    " .. a
+end, "say self")
+
+patched = patchOnce(patched, 'addLine(channel, name .. ": " .. msg)', function(a)
+    return "pcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_say(uid, msg) end)\n        " .. a
+end, "say others")
+
+patched = patchOnce(patched, "iconButton.Size = UDim2.new(0, 52, 0, 52)", function(a)
+    return "iconButton.Size = UDim2.new(0, 36, 0, 36)"
+end, "icon size")
+
+patched = patchOnce(patched, "addCorner(iconButton, 10)", function(a)
+    return "Instance.new(\"UICorner\", iconButton).CornerRadius = UDim.new(1, 0)"
+end, "icon circle")
+
+patched = patchOnce(patched, "iconButton.TextSize = 18", function(a)
+    return "iconButton.TextSize = 13"
+end, "icon text")
+
+patched = patchOnce(patched, "iconImage.Image = ICON_IMAGE", function(a)
+    return "iconImage.Image = \"\"; iconImage.Visible = false"
+end, "icon no picture")
+
+-- ============ плавное скрытие и открытие ============
+patched = patchOnce(patched, "hideButton.MouseButton1Click:Connect(function()", function()
+    return ";(function(_) end)(function()" -- старый обработчик выключен
+end, "old hide")
+
+patched = patchOnce(patched, "iconButton.MouseButton1Click:Connect(function()", function()
+    return ";(function(_) end)(function()"
+end, "old show")
+
+patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
+    return [==[;(function()
+    local busy = false
+    local function tween(obj, value, dir)
+        local t = TweenService:Create(obj, TweenInfo.new(0.25, Enum.EasingStyle.Quad, dir), {Scale = value})
+        t:Play()
+        t.Completed:Wait()
+    end
+
+    hideButton.MouseButton1Click:Connect(function()
+        if busy then return end
+        busy = true
+        closePopups()
+        tween(frameScale, 0.05, Enum.EasingDirection.In)
+        frame.Visible = false
+        frameScale.Scale = SCALE
+        iconButton.Position = frame.Position
+        iconScale.Scale = 0.05
+        iconButton.Visible = true
+        tween(iconScale, SCALE, Enum.EasingDirection.Out)
+        busy = false
+    end)
+
+    iconButton.MouseButton1Click:Connect(function()
+        if busy then return end
+        busy = true
+        tween(iconScale, 0.05, Enum.EasingDirection.In)
+        iconButton.Visible = false
+        iconScale.Scale = SCALE
+        frameScale.Scale = 0.05
+        frame.Visible = true
+        unread.global = 0
+        unread["local"] = 0
+        updateBadge()
+        updateHideSquare()
+        tween(frameScale, SCALE, Enum.EasingDirection.Out)
+        busy = false
+    end)
+end)()
+]==] .. a
+end, "smooth hide")
+
+-- ============ цвет из Color для поля, Executs и аватарок ============
+patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
+    return [==[;(function()
+    local changed = false
+    local function paint(o)
+        if o:IsA("TextBox") or o:IsA("TextButton") or o:IsA("ImageLabel")
+            or (o:IsA("Frame") and o.BackgroundTransparency < 1) then
+            o.BackgroundColor3 = frame.BackgroundColor3
+        end
+    end
+
+    frame:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+        changed = true
+        for _, o in ipairs(frame:GetDescendants()) do
+            paint(o)
+        end
+        updateHideSquare()
+    end)
+
+    -- новые кнопки (список Executs, карточки игроков) тоже красятся
+    frame.DescendantAdded:Connect(function(o)
+        if changed then paint(o) end
+    end)
+end)()
+]==] .. a
+end, "theme color")
+
+-- ============ окно справа: цвет и уведомление о режиме ============
+patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
+    return [==[;(function()
+    local function paintToast()
+        toast.BackgroundColor3 = frame.BackgroundColor3
+    end
+    paintToast()
+    frame:GetPropertyChangedSignal("BackgroundColor3"):Connect(paintToast)
+
+    local function notifyMode()
+        -- ждём, пока старый обработчик переключит режим
+        task.defer(function()
+            paintToast()
+            showToast(isGlobal and "You switched to the global servers" or "You switched to this server")
+        end)
+    end
+    modeButton.MouseButton1Click:Connect(notifyMode)
+    hideSquare.MouseButton1Click:Connect(notifyMode) -- кнопка с цифрой тоже меняет режим
+end)()
+]==] .. a
+end, "mode toast")
+
 -- ================================================================
 -- MODERATION ADDON
 -- ================================================================
