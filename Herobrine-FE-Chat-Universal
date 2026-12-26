@@ -82,7 +82,7 @@ patched = patchOnce(patched, "local function sendMessage()", function(a)
 end, "send guard")
 
 
--- FIX: фиксируем позицию поля ввода и кнопок внизу
+-- fixed zone
 patched = patchOnce(patched, "inputBox.Position = UDim2.new(0, 7, 0, inputY)", function(a)
     return "inputBox.Position = UDim2.new(0, 7, 0, 164)"
 end, "input pos lock")
@@ -279,7 +279,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
     frame:GetPropertyChangedSignal("BackgroundColor3"):Connect(paintToast)
 
     local function notifyMode()
-        -- ждём, пока старый обработчик переключит режим
+        -- wait a code 
         task.defer(function()
             paintToast()
             showToast(isGlobal and "You switched to the global servers" or "You switched to this server")
@@ -306,8 +306,7 @@ patched = patchOnce(patched, "if #text > MAX_LEN then text = text:sub(1, MAX_LEN
 ]==]
 end, "anti spam")
 
--- ============ скрыть мой сервер + сохранение настроек ============
--- настройки читаем до первой отправки присутствия
+-- ============ скрыть сервер + сохранение настроек ============
 patched = patchOnce(patched, "local function publishPresence()", function(a)
     return [==[pcall(function()
     local saved = HttpService:JSONDecode(readfile("hbfe_settings.json"))
@@ -417,7 +416,7 @@ end)()
 ]==] .. a
 end, "save settings")
 
--- ============ Join player with script: список и окно входа ============
+-- ============ Join player with script: список ============
 patched = patchOnce(patched, 'createMenuButton("Executs", 2)', function()
     return 'createMenuButton("Join player with script", 2)'
 end, "menu name")
@@ -430,7 +429,7 @@ patched = patchOnce(patched, "joinPlayer(captured)", function()
     return "local g = (getgenv and getgenv()) or _G; if g.HBFE_openJoin then g.HBFE_openJoin(captured) end"
 end, "open window")
 
--- уведомление, когда другой игрок закрыл или открыл сервер
+-- уведомления если сервер закрыт 
 patched = patchOnce(patched, "presence[uid] = {", function(a)
     return [==[local old = presence[uid]
             local closed = tostring(data.j or "") == ""
@@ -542,7 +541,7 @@ end)()
 ]==] .. a
 end, "join window")
 
--- ============ время и дисплей-ник в чате ============
+-- ============ TIME ============
 patched = patchOnce(patched, [==[t = "msg",]==], function()
     return [==[t = "msg", d = player.DisplayName,]==]
 end, "send display name")
@@ -560,7 +559,6 @@ patched = patchOnce(patched, [==[showToast(name .. ": " .. msg)]==], function()
     return [==[showToast(((type(data.d) == "string" and data.d ~= "") and data.d or name) .. ": " .. msg)]==]
 end, "toast name")
 
--- ============ предупреждение об открытом чате ============
 patched = patchOnce(patched, 'addLine(currentChannel(), "[" .. os.date', function(a)
     return "pcall(function() local g = (getgenv and getgenv()) or _G; g.HBFE_hideNotice(currentChannel()) end)\n    " .. a
 end, "hide notice")
@@ -586,7 +584,6 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
         notices[channel] = l
     end
 
-    -- убираем после первого своего сообщения в этом чате
     g.HBFE_hideNotice = function(channel)
         if notices[channel] then
             notices[channel]:Destroy()
@@ -597,7 +594,7 @@ end)()
 ]==] .. a
 end, "open chat notice")
 
--- ============ перевод сообщения по нажатию ============
+-- ============ перевод сообщения ============
 patched = patchOnce(patched, "label.LayoutOrder = lineCount", function(a)
     return a .. [==[
 
@@ -644,7 +641,7 @@ patched = patchOnce(patched, "label.LayoutOrder = lineCount", function(a)
 ]==]
 end, "translate")
 
--- ============ размер сообщений (только в чате) ============
+-- ============ размер сообщений ============
 patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")', function(a)
     return [==[;(function()
     local g = (getgenv and getgenv()) or _G
@@ -701,7 +698,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
     addCorner(x, 6)
     addStroke(x)
 
-    -- широкая зона, чтобы было удобно тянуть пальцем
+    -- широкая зона
     local track = make("TextButton", UDim2.new(1, -40, 0, 30), UDim2.new(0, 20, 0, 58), 91)
     track.Text, track.BackgroundTransparency, track.AutoButtonColor = "", 1, false
     local line = make("Frame", UDim2.new(1, -40, 0, 6), UDim2.new(0, 20, 0, 70), 92)
@@ -2316,7 +2313,7 @@ local ok3, err3 = pcall(function()
         refreshList(true)
     end
 
-    -- ============ SETTINGS: плитка игроков ============
+    -- ============ SETTINGS: ============
     local settingsGrid
     do
         local holder = mk("Frame", {
@@ -2497,7 +2494,7 @@ local ok3, err3 = pcall(function()
         end
     end
 
-    -- FIX: View Id players — внутри friendsPanel, под заголовком
+    -- FIX: View Id players — внутри friendsPanel,
     local viewBtn = mk("TextButton", {
         Name = "ViewIdPlayers",
         Size = UDim2.new(1, -10, 0, 18),
