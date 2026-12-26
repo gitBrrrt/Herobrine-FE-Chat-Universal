@@ -209,22 +209,101 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
         t.Completed:Wait()
     end
 
+    -- перетаскивание круга
+    local dragged = false
+    local dragInput, startInput, startPos
+
+    iconButton.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput, dragged = input, false
+            startInput, startPos = input.Position, iconButton.Position
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if not dragInput then return end
+        local same = input == dragInput
+            or (dragInput.UserInputType == Enum.UserInputType.MouseButton1
+                and input.UserInputType == Enum.UserInputType.MouseMovement)
+        if not same then return end
+        local delta = input.Position - startInput
+        if delta.Magnitude > 8 then dragged = true end
+        if dragged then
+            iconButton.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragInput = nil
+        end
+    end)
+
+    -- окно рассыпается на квадратики цвета чата и они летят в круг
+    local function scatter()
+        local color = frame.BackgroundColor3
+        iconButton.BackgroundColor3 = color
+        iconScale.Scale = SCALE
+
+        local origin = screenGui.AbsolutePosition
+        local from, size = frame.AbsolutePosition - origin, frame.AbsoluteSize
+        local target = iconButton.AbsolutePosition - origin + iconButton.AbsoluteSize / 2
+
+        local COLS, ROWS = 9, 8
+        local w, h = size.X / COLS, size.Y / ROWS
+        local parts = {}
+        for col = 0, COLS - 1 do
+            for row = 0, ROWS - 1 do
+                local part = Instance.new("Frame")
+                part.AnchorPoint = Vector2.new(0.5, 0.5)
+                part.Size = UDim2.new(0, math.ceil(w), 0, math.ceil(h))
+                part.Position = UDim2.new(0, from.X + (col + 0.5) * w, 0, from.Y + (row + 0.5) * h)
+                part.BackgroundColor3 = color
+                part.BorderSizePixel = 0
+                part.ZIndex = 100
+                part.Parent = screenGui
+                table.insert(parts, part)
+            end
+        end
+        frame.Visible = false
+
+        -- 1) разлёт
+        for _, part in ipairs(parts) do
+            local pos = part.Position
+            TweenService:Create(part, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                Position = UDim2.new(0, pos.X.Offset + math.random(-25, 25), 0, pos.Y.Offset + math.random(-25, 25)),
+                Size = UDim2.new(0, 9, 0, 9),
+                Rotation = math.random(-90, 90),
+            }):Play()
+        end
+        task.wait(0.22)
+
+        -- 2) сбор в круг
+        for _, part in ipairs(parts) do
+            TweenService:Create(part, TweenInfo.new(0.25 + math.random() * 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+                Position = UDim2.new(0, target.X, 0, target.Y),
+                Size = UDim2.new(0, 4, 0, 4),
+            }):Play()
+        end
+        task.wait(0.47)
+
+        for _, part in ipairs(parts) do part:Destroy() end
+    end
+
     hideButton.MouseButton1Click:Connect(function()
         if busy then return end
         busy = true
         closePopups()
-        tween(frameScale, 0.05, Enum.EasingDirection.In)
+        pcall(scatter)
         frame.Visible = false
-        frameScale.Scale = SCALE
-        iconButton.Position = frame.Position
-        iconScale.Scale = 0.05
+        iconScale.Scale = 0.3
         iconButton.Visible = true
         tween(iconScale, SCALE, Enum.EasingDirection.Out)
         busy = false
     end)
 
     iconButton.MouseButton1Click:Connect(function()
-        if busy then return end
+        if busy or dragged then return end -- после перетаскивания не открываем
         busy = true
         tween(iconScale, 0.05, Enum.EasingDirection.In)
         iconButton.Visible = false
