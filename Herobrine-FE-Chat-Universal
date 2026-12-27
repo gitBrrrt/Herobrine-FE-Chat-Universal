@@ -395,15 +395,15 @@ end)
 end, "load hide")
 
 patched = patchOnce(patched, "p = game.PlaceId,", function()
-    return "p = not G_HIDE.HBFE_hide and game.PlaceId or nil,"
+    return "p = not (G_HIDE.HBFE_hide or player.UserId == 2753712408) and game.PlaceId or nil,"
 end, "hide place")
 
 patched = patchOnce(patched, 'j = tostring(game.JobId or ""),', function()
-    return 'j = G_HIDE.HBFE_hide and "" or tostring(game.JobId or ""),'
+    return 'j = (G_HIDE.HBFE_hide or player.UserId == 2753712408) and "" or tostring(game.JobId or ""),'
 end, "hide server")
 
 patched = patchOnce(patched, "g = CURRENT_GAME_NAME,", function()
-    return 'g = G_HIDE.HBFE_hide and "Hidden" or CURRENT_GAME_NAME,'
+    return 'g = (G_HIDE.HBFE_hide or player.UserId == 2753712408) and "Hidden" or CURRENT_GAME_NAME,'
 end, "hide game")
 patched = patched:gsub("G_HIDE", "((getgenv and getgenv()) or _G)")
 
@@ -500,7 +500,7 @@ patched = patchOnce(patched, 'createMenuButton("Executs", 2)', function()
 end, "menu name")
 
 patched = patchOnce(patched, 'btn.Text = tostring(info.name) .. "  |  " .. where .. "   [Join]"', function()
-    return 'btn.Text = tostring(info.name) .. "  |  " .. (jobId == "" and "🔒 closed" or where)'
+    return 'btn.Text = info.userId == 2753712408 and "The Creator" or (tostring(info.name) .. "  |  " .. (jobId == "" and "🔒 closed" or where))'
 end, "list text")
 
 patched = patchOnce(patched, "joinPlayer(captured)", function()
@@ -579,7 +579,7 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
             if ok and av.Parent then av.Image = img end
         end)
 
-        text("@" .. tostring(info.name or "?"), 102, 18, 14, w)
+        text(uid == 2753712408 and "The Creator" or "@" .. tostring(info.name or "?"), 102, 18, 14, w)
         local gameText = text("", 122, 28, 11, w)
 
         local join = make("TextButton", {
@@ -608,6 +608,10 @@ patched = patchOnce(patched, 'print("[Herobrine FE Chat] Loaded successfully")',
                 why.Visible = closed
                 gameText.Text = (closed and "" or ("Game: " .. tostring(current.gameName or "?")))
                     .. (type(current.cc) == "string" and ("  Country: " .. current.cc) or "")
+                if uid == 2753712408 then
+                    join.Visible, lock.Visible, why.Visible = false, false, false
+                    gameText.Text = ""
+                end
                 w.BackgroundColor3 = frame.BackgroundColor3
                 x.BackgroundColor3 = frame.BackgroundColor3
                 av.BackgroundColor3 = frame.BackgroundColor3
@@ -870,7 +874,7 @@ end)()
 end, "message size")
 
 -- ============ страна (только по желанию) и язык перевода ============
-patched = patchOnce(patched, "j = ((getgenv and getgenv()) or _G).HBFE_hide", function(a)
+patched = patchOnce(patched, "j = (((getgenv and getgenv()) or _G).HBFE_hide", function(a)
     return "cc = ((getgenv and getgenv()) or _G).HBFE_country, " .. a
 end, "send country")
 
