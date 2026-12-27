@@ -1384,6 +1384,14 @@ patched = patchOnce(patched, 'local url = r.http .. "/" .. topic', function(a)
     return 'if r.name == "ntfy.sh" and payload.t ~= "msg" then continue end\n            ' .. a
 end, "ntfy quota")
 
+-- меньше запросов, чтобы серверы не резали связь
+patched = patchOnce(patched, 'local PRESENCE_INTERVAL = 12', function() return 'local PRESENCE_INTERVAL = 60' end, 'limit local PRESENCE_INTERVAL = 60')
+patched = patchOnce(patched, 'local PRESENCE_EXPIRE = 40', function() return 'local PRESENCE_EXPIRE = 150' end, 'limit local PRESENCE_EXPIRE = 150')
+patched = patchOnce(patched, 'task.wait(2.5)', function() return 'task.wait(6)' end, 'limit task.wait(6)')
+patched = patchOnce(patched, "local function publishTo(topic, payload)", function(a)
+    return a .. ' if payload.t == "typing" then return end'
+end, "no typing")
+
 -- ================================================================
 -- START ORIGINAL CHAT
 -- ================================================================
