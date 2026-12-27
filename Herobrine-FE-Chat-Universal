@@ -1379,6 +1379,11 @@ patched = patchOnce(patched, "processPayload(decoded)", function(a)
     return "if decoded.c == nil and data.topic == GLOBAL_TOPIC then decoded.c = \"global\" end " .. a
 end, "compat channel")
 
+-- ntfy.sh: через него идут только настоящие сообщения (лимит 250 в день)
+patched = patchOnce(patched, 'local url = r.http .. "/" .. topic', function(a)
+    return 'if r.name == "ntfy.sh" and payload.t ~= "msg" then continue end\n            ' .. a
+end, "ntfy quota")
+
 -- ================================================================
 -- START ORIGINAL CHAT
 -- ================================================================
